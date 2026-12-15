@@ -1,0 +1,14 @@
+[
+{
+  "directory": "/home/oksusu/Repos/G1/build",
+  "command": "/usr/bin/g++  -isystem /home/oksusu/Repos/unitree_sdk2/include -isystem /home/oksusu/Repos/unitree_sdk2/thirdparty/include -isystem /home/oksusu/Repos/unitree_sdk2/thirdparty/include/ddscxx -g -o CMakeFiles/g1_proprioception.dir/g1_control/main.cpp.o -c /home/oksusu/Repos/G1/g1_control/main.cpp",
+  "file": "/home/oksusu/Repos/G1/g1_control/main.cpp",
+  "output": "CMakeFiles/g1_proprioception.dir/g1_control/main.cpp.o"
+},
+{
+  "directory": "/home/oksusu/Repos/G1/build",
+  "command": "/usr/bin/g++  -isystem /home/oksusu/Repos/unitree_sdk2/include -isystem /home/oksusu/Repos/unitree_sdk2/thirdparty/include -isystem /home/oksusu/Repos/unitree_sdk2/thirdparty/include/ddscxx -g -o CMakeFiles/g1_proprioception.dir/g1_control/telemetry.cpp.o -c /home/oksusu/Repos/G1/g1_control/telemetry.cpp",
+  "file": "/home/oksusu/Repos/G1/g1_control/proprioception.cpp",
+  "output": "CMakeFiles/g1_proprioception.dir/g1_control/proprioception.cpp.o"
+}
+]

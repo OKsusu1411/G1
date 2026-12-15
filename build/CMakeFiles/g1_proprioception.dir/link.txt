@@ -1,0 +1,1 @@
+/usr/bin/g++ -g -Wl,--disable-new-dtags CMakeFiles/g1_proprioception.dir/g1_control/main.cpp.o CMakeFiles/g1_proprioception.dir/g1_control/telemetry.cpp.o -o g1_proprioception   -L/home/oksusu/Repos/unitree_sdk2/thirdparty/lib/x86_64  -Wl,-rpath,/home/oksusu/Repos/unitree_sdk2/thirdparty/lib/x86_64 /home/oksusu/Repos/unitree_sdk2/lib/x86_64/libunitree_sdk2.a -lddsc -lddscxx 
