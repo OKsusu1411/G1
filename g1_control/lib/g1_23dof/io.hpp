@@ -15,33 +15,33 @@
 
 namespace g1 {
 
-constexpr std::size_t kMotorSlots = 35;
-constexpr std::size_t kJointCount = 23;
-constexpr std::size_t kGamepadButtons = 16;
+constexpr std::size_t motor_slots = 35;
+constexpr std::size_t joint_count = 23;
+constexpr std::size_t gamepad_buttons = 16;
 
 // Store each motor field in SDK slot order.
 struct MotorData {
-  std::array<std::uint8_t, kMotorSlots> mode{};
-  std::array<float, kMotorSlots> q{};
-  std::array<float, kMotorSlots> dq{};
-  std::array<float, kMotorSlots> ddq{};
-  std::array<float, kMotorSlots> tau_est{};
-  std::array<std::array<std::int16_t, 2>, kMotorSlots> temperature{};
-  std::array<float, kMotorSlots> voltage{};
-  std::array<std::array<std::uint32_t, 2>, kMotorSlots> sensor{};
-  std::array<std::uint32_t, kMotorSlots> state{};
-  std::array<std::array<std::uint32_t, 4>, kMotorSlots> reserve{};
+  std::array<std::uint8_t, motor_slots> mode{};
+  std::array<float, motor_slots> q{};
+  std::array<float, motor_slots> dq{};
+  std::array<float, motor_slots> ddq{};
+  std::array<float, motor_slots> tau_est{};
+  std::array<std::array<std::int16_t, 2>, motor_slots> temperature{};
+  std::array<float, motor_slots> voltage{};
+  std::array<std::array<std::uint32_t, 2>, motor_slots> sensor{};
+  std::array<std::uint32_t, motor_slots> state{};
+  std::array<std::array<std::uint32_t, 4>, motor_slots> reserve{};
 };
 
 // Store pitch/roll joint feedback in compact G1 23DOF order.
 struct JointState {
-  std::array<float, g1::kJointCount> q{};   // rad
-  std::array<float, g1::kJointCount> dq{};  // rad/s
+  std::array<float, g1::joint_count> q{};   // rad
+  std::array<float, g1::joint_count> dq{};  // rad/s
 };
 
 // Store the raw buttons and axes decoded from LowState.
 struct GamepadData {
-  std::array<bool, kGamepadButtons> buttons{};
+  std::array<bool, gamepad_buttons> buttons{};
   float lx = 0.0F;
   float rx = 0.0F;
   float ry = 0.0F;
@@ -61,32 +61,32 @@ class Io {
   explicit Io(const char* network_interface, bool enable_motor_commands = false);
 
   // Refresh received data and report whether a new LowState was read.
-  bool Update();
+  bool update();
 
-  // Read the snapshot fields on the same thread that calls Update.
-  const unitree_hg::msg::dds_::LowState_& GetLowState() const;
-  const std::array<float, 4>& GetQuaternion() const;
-  const std::array<float, 3>& GetGyroscope() const;
-  const std::array<float, 3>& GetAccelerometer() const;
-  const std::array<float, 3>& GetRpy() const;
-  const g1::MotorData& GetMotors() const;
-  const std::array<float, g1::kMotorSlots>& GetQ() const;
-  const std::array<float, g1::kMotorSlots>& GetDq() const;
-  const std::array<float, g1::kMotorSlots>& GetDdq() const;
-  const std::array<float, g1::kMotorSlots>& GetTauEst() const;
-  const g1::JointState* GetJointState() const;
-  const g1::GamepadData& GetGamepad() const;
-  const g1::TorsoImuData* GetTorsoImu() const;
+  // Read the snapshot fields on the same thread that calls update.
+  const unitree_hg::msg::dds_::LowState_& get_low_state() const;
+  const std::array<float, 4>& get_quaternion() const;
+  const std::array<float, 3>& get_gyroscope() const;
+  const std::array<float, 3>& get_accelerometer() const;
+  const std::array<float, 3>& get_rpy() const;
+  const g1::MotorData& get_motors() const;
+  const std::array<float, g1::motor_slots>& get_q() const;
+  const std::array<float, g1::motor_slots>& get_dq() const;
+  const std::array<float, g1::motor_slots>& get_ddq() const;
+  const std::array<float, g1::motor_slots>& get_tau_est() const;
+  const g1::JointState* get_joint_state() const;
+  const g1::GamepadData& get_gamepad() const;
+  const g1::TorsoImuData* get_torso_imu() const;
 
   // Publish one caller-supplied command when command output is enabled.
-  bool WriteMotorCommand(const unitree_hg::msg::dds_::LowCmd_& command);
+  bool write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command);
 
  private:
-  void ReceiveLowState(const void* message);
-  void ReceiveTorsoImu(const void* message);
-  void ReadMotors();
-  void ReadJointState();
-  void ReadGamepad();
+  void receive_low_state(const void* message);
+  void receive_torso_imu(const void* message);
+  void read_motors();
+  void read_joint_state();
+  void read_gamepad();
 
   // Protect messages shared with the DDS callbacks.
   std::mutex receive_mutex_;             // Mutex for data recieving

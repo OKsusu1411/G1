@@ -24,7 +24,7 @@ G1 Edu+ 23 dof mode 4 (`g1_23dof_rev_1_0`)
 
 - 기록한 두 CSV([패드](g1_robot_move_pad.csv), [휴대폰](g1_robot_move_phone.csv))의 모든 행에서 `mode_machine=4`, `mode_pr=0`(PR)이 관측됐습니다. 판정 근거는 [consult.md](consult.md)에 정리했습니다.
 - 로거는 `mode_machine`을 거르지 않고 수신한 값을 그대로 기록합니다. CSV의 626개 열은 호스트 샘플 시각, 원시 `LowState_` 필드, 해석한 게임패드 값과 몸통 IMU이며, 관절공간 변환 결과는 들어가지 않습니다.
-- 코드에서는 `g1::Io::GetJointState()`가 `q[23]`(rad)와 `dq[23]`(rad/s)를 제공합니다. 순서는 SDK 슬롯 `0–12`, `15–19`, `22–26`이며, PR 모드에서 왼쪽 발목 `4·5`와 오른쪽 발목 `10·11`은 pitch·roll입니다. 최근 소비한 `LowState_`가 `mode_machine=4`, `mode_pr=0`이고 23개 `q/dq`가 모두 유한할 때만 값을 반환하고, 그 외에는 `nullptr`를 반환합니다. 새 프레임 여부는 `Update()`의 반환값으로 판단합니다.
+- 코드에서는 `g1::Io::get_joint_state()`가 `q[23]`(rad)와 `dq[23]`(rad/s)를 제공합니다. 순서는 SDK 슬롯 `0–12`, `15–19`, `22–26`이며, PR 모드에서 왼쪽 발목 `4·5`와 오른쪽 발목 `10·11`은 pitch·roll입니다. 최근 소비한 `LowState_`가 `mode_machine=4`, `mode_pr=0`이고 23개 `q/dq`가 모두 유한할 때만 값을 반환하고, 그 외에는 `nullptr`를 반환합니다. 새 프레임 여부는 `update()`의 반환값으로 판단합니다.
 
 ### Jetson 빌드
 
