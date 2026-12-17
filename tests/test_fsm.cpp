@@ -25,7 +25,7 @@ Config with_mode(bool hardware) {
 struct Bench {
   using Change = std::function<void(FsmInput&)>;
 
-  explicit Bench(bool hw = false) : fsm(with_mode(hw)), hardware(hw) {}
+  explicit Bench(bool hw = false) : fsm(with_mode(hw)), hardware(hw) { fsm.start(healthy()); }
 
   FsmInput healthy() const {
     FsmInput input;
@@ -44,7 +44,7 @@ struct Bench {
     fsm.update(input);
     now += work;
     sent = false;
-    if (fsm.publishing()) {
+    if (!fsm.finished()) {
       input = healthy();
       if (second) second(input);
       sent = fsm.may_publish(input);
@@ -54,9 +54,7 @@ struct Bench {
   }
   bool saw(const std::string& text) const { return events.find(text) != std::string::npos; }
 
-  void to_passive() { cycle([](auto& i) { i.requests.arm = true; }); }
   void to_fixstand() {
-    to_passive();
     cycle([](auto& i) { i.requests.fixstand = true; });
   }
   void request_rl(std::int64_t work = kMs) {  // the cycle of the entry is the last one
@@ -106,14 +104,16 @@ void held_back_in_rl(const Change& fault, Mode expected) {
   CHECK(bench.fsm.mode() == expected);
 }
 
-void refused_arming(const Change& first, const std::string& reason) {
-  Bench bench(true);
-  bench.cycle([&](auto& i) { i.requests.arm = true; first(i); });
-  CHECK(bench.fsm.mode() == Mode::Idle && !bench.fsm.publishing());
-  if (!bench.saw(reason)) std::printf("events: %s", bench.events.c_str());
-  CHECK(bench.saw(reason));
-  bench.to_passive();  // a later attempt works
-  CHECK(bench.fsm.mode() == Mode::Passive);
+// The program cannot begin to send.
+void refused_start(const Change& change, const std::string& reason) {
+  Bench bench(true);  // only for its healthy inputs
+  Fsm fsm(with_mode(true));
+  FsmInput input = bench.healthy();
+  fsm.start(input);  // these are accepted
+  change(input);
+  Fsm refused(with_mode(true));
+  CHECK_REFUSED(refused.start(input), "start refused, nothing was sent: " + reason);
+  CHECK(refused.take_events().empty());
 }
 
 }  // namespace
@@ -123,11 +123,7 @@ int main() {
   {
     Bench bench;
     bench.cycle();
-    CHECK(bench.fsm.mode() == Mode::Idle && !bench.fsm.publishing());
-    bench.cycle([](auto& i) { i.requests.rl = true; });
-    CHECK(bench.fsm.mode() == Mode::Idle && bench.saw("refused: arm first"));
-    bench.to_passive();
-    CHECK(bench.saw("IDLE -> Passive: armed") && bench.fsm.publishing());
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.sent && bench.saw("start checks passed, Passive"));
     JointCommand command = bench.fsm.command(bench.now, {});
     for (int i = 0; i < kJoints; ++i) CHECK(command.kp[i] == 0 && command.kd[i] == 3 && command.tau[i] == 0);
 
@@ -210,13 +206,11 @@ int main() {
     }
     for (const Change& change : {stop, no_state}) {
       Bench bench(true);
-      bench.to_passive();
       bench.cycle(change, change);
       CHECK(bench.sent && bench.fsm.mode() == Mode::Passive);
     }
     for (const Change& change : {foreign, not_released}) {
       Bench bench(true);
-      bench.to_passive();
       bench.cycle({}, change);
       CHECK(!bench.sent);
       bench.cycle(change);
@@ -248,7 +242,6 @@ int main() {
     CHECK((bench.fsm.mode() == Mode::RL && bench.sent) == !hardware);
     CHECK(bench.saw("bad orientation") == hardware);
     Bench standing(hardware);
-    standing.to_passive();
     standing.cycle([&](auto& i) { lying(i); i.requests.fixstand = true; }, lying);
     CHECK((standing.fsm.mode() == Mode::FixStand) == !hardware);
     standing.cycle(lying, lying);
@@ -322,39 +315,33 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::Passive);
   }
 
-  // ---- Arming
-  refused_arming([](auto& i) { i.robot.received_ns = 0; }, "none received");
-  refused_arming([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, "no valid message");
-  refused_arming([](auto& i) { i.robot.wrong_mode = true; }, "wrong mode_machine");
-  refused_arming([](auto& i) { i.robot.stop_chord = true; }, "stop is pressed");
-  refused_arming([](auto& i) { i.authority = {}; }, "motion service not confirmed released");
-  refused_arming([](auto& i) { i.authority.active_mode = "ai"; }, "motion service not confirmed released");
-  {
-    Bench bench;
-    bench.cycle([](auto& i) { i.requests.arm = i.requests.stop = true; });
-    CHECK(bench.fsm.mode() == Mode::Idle);  // stop wins
-    const std::int64_t recent = bench.now + 10 * kMs - 499 * kMs;
-    bench.cycle([=](auto& i) { i.requests.arm = true; i.last_foreign_ns = recent; });
-    CHECK(bench.fsm.mode() == Mode::Idle && bench.saw("refused: arm: another LowCmd publisher"));
-    const std::int64_t foreign = bench.now - 600 * kMs;  // quiet for longer than 0.5 s
-    const Change old = [=](auto& i) { i.last_foreign_ns = foreign; };
-    bench.cycle([=](auto& i) { old(i); i.requests.arm = true; }, old);
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.sent);
-    bench.cycle([](auto& i) { i.last_foreign_ns = i.now_ns; });  // but a new one is a fault
-    CHECK(bench.fsm.mode() == Mode::Silent);
-  }
-  {  // exit before anything was sent: ends without damping
-    Bench bench;
-    bench.cycle([](auto& i) { i.requests.exit = true; });
-    CHECK(bench.fsm.finished() && !bench.fsm.publishing() && !bench.fsm.lost_authority());
-  }
-  {  // a foreign command right after the arming, before our first one: nothing is sent, the program ends
-    Bench bench;
-    const Change foreign = [](auto& i) { i.last_foreign_ns = 5; };
-    bench.cycle([](auto& i) { i.requests.arm = true; }, foreign);
-    CHECK(!bench.sent);
-    bench.cycle(foreign);
-    CHECK(bench.fsm.mode() == Mode::Silent && bench.fsm.lost_authority());
+  // ---- Start checks
+  refused_start([](auto& i) { i.robot.received_ns = 0; }, "LowState: none received");
+  refused_start([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, "LowState: no valid message for 20 ms");
+  refused_start([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, "LowState: no valid message for 20 ms");
+  refused_start([](auto& i) { i.robot.reject_streak = 3; }, "LowState: invalid messages");
+  refused_start([](auto& i) { i.robot.wrong_mode = true; }, "LowState: wrong mode_machine");
+  refused_start([](auto& i) { i.robot.stop_chord = true; }, "stop is pressed");
+  refused_start([](auto& i) { i.requests.exit = true; }, "exit requested");
+  refused_start([](auto& i) { i.authority = {}; }, "motion service not confirmed released");
+  refused_start([](auto& i) { i.authority.active_mode = "ai"; }, "motion service not confirmed released");
+  refused_start([](auto& i) { i.authority.checked_ns = i.now_ns - 1001 * kMs; }, "motion service not confirmed released");
+  refused_start([](auto& i) { i.last_foreign_ns = i.now_ns - 499 * kMs; }, "another LowCmd publisher");
+  {  // events that were over in time are only remembered; a new one after the start is a loss of authority
+    for (bool foreign : {true, false}) {
+      Bench bench(true);
+      Fsm fsm(with_mode(true));
+      FsmInput input = bench.healthy();
+      input.last_foreign_ns = input.now_ns - 500 * kMs;
+      input.authority.last_not_released_ns = input.now_ns - 900 * kMs;
+      fsm.start(input);
+      fsm.update(input);
+      CHECK(fsm.mode() == Mode::Passive && fsm.may_publish(input));
+      (foreign ? input.last_foreign_ns : input.authority.last_not_released_ns) = input.now_ns;
+      CHECK(!fsm.may_publish(input));  // also before the very first command
+      fsm.update(input);
+      CHECK(fsm.mode() == Mode::Silent && fsm.lost_authority() && fsm.finished());
+    }
   }
   return test_result("test_fsm");
 }

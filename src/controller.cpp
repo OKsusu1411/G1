@@ -39,6 +39,13 @@ void Controller::start() {
   reader_.start();
   publisher_.start();
   if (config_.hardware) motion_service_.start();
+
+  // Long enough to hear the robot, the motion service and any other program that commands the motors. What LowState
+  // looked like while the connection was being made does not count; the last 0.5 s must be free of faults.
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  reader_.read();
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  fsm_.start(collect(reader_.read(), input_.peek_requests()));
 }
 
 void Controller::run() {
@@ -79,7 +86,7 @@ void Controller::run_cycle() {
     policy_.reset();
   }
 
-  if (fsm_.publishing()) {  // Idle and Silent send nothing
+  if (!fsm_.finished()) {  // after the end of the exit damping or a loss of authority nothing is sent
     const LowCmdMsg message = encode(fsm_.command(input.now_ns, q_target));
 
     // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next

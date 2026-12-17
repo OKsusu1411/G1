@@ -1,6 +1,7 @@
 #include "fsm.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 
 namespace g1 {
@@ -13,11 +14,10 @@ constexpr int kMaxRejectStreak = 3;                         // this many invalid
 constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose; RL is possible afterwards
 constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
 constexpr std::int64_t kCommandTimeoutNs = 30 * kMs;        // an RL command is not sent if its robot state is older
-constexpr std::int64_t kForeignQuietNs = 500 * kMs;         // arming: no foreign LowCmd for this long
+constexpr std::int64_t kForeignQuietNs = 500 * kMs;         // start: no foreign LowCmd for this long
 
 const char* to_string(Mode mode) {
   switch (mode) {
-    case Mode::Idle: return "IDLE";
     case Mode::Passive: return "Passive";
     case Mode::FixStand: return "FixStand";
     case Mode::RL: return "RL";
@@ -26,20 +26,32 @@ const char* to_string(Mode mode) {
   return "?";
 }
 
+// ---------------------------------------------------------------------------------------------------- start checks
+
+// The times of the last foreign command and of the last answer "not released" are remembered: from now on any later one
+// is a loss of authority.
+void Fsm::start(const FsmInput& input) {
+  const auto refuse_start = [](const std::string& reason) {
+    throw std::runtime_error("start refused, nothing was sent: " + reason);
+  };
+  if (input.requests.exit) refuse_start("exit requested");
+  const std::string problem = state_problem(input);
+  if (!problem.empty()) refuse_start("LowState: " + problem);
+  if (input.robot.stop_chord) refuse_start("stop is pressed on the remote");
+  if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
+  if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
+    refuse_start("another LowCmd publisher");
+  }
+  foreign_at_start_ns_ = input.last_foreign_ns;
+  not_released_at_start_ns_ = input.authority.last_not_released_ns;
+  events_.push_back("start checks passed, Passive: damping is being sent");
+}
+
 // ------------------------------------------------------------------------------------------------------- one cycle
 
 void Fsm::update(const FsmInput& input) {
   command_state_ns_ = input.robot.received_ns;
 
-  if (mode_ == Mode::Idle) {  // nothing is being sent, so there is nothing to protect yet
-    if (input.requests.exit) {
-      events_.push_back("exit from IDLE");
-      finished_ = true;
-    } else if (!input.requests.stop) {
-      operator_requests(input);
-    }
-    return;
-  }
   const Fault fault = first_fault(input);
   if (fault.reaction == Reaction::None) {
     operator_requests(input);  // only a healthy cycle may activate something
@@ -102,7 +114,6 @@ void Fsm::react(const Fault& fault, std::int64_t now_ns) {
     case Reaction::Silence:  // two programs that command the same motors are worse than none
       go(Mode::Silent, "authority lost; publishing stopped (" + fault.reason + ")");
       lost_authority_ = true;
-      finished_ = true;
       break;
     case Reaction::Exit:
       if (!exiting_) {
@@ -113,17 +124,16 @@ void Fsm::react(const Fault& fault, std::int64_t now_ns) {
       } else if (now_ns - exit_start_ns_ >= kExitDampingNs) {
         events_.push_back("exit sequence complete; publishing stopped");
         mode_ = Mode::Silent;
-        finished_ = true;
       }
       break;
   }
 }
 
-// Both are compared with the times at arming, not by age: one foreign command, or one answer other than "released", is
-// enough, even if it was over before anybody looked.
+// Both are compared with the times at the start, not by age: one foreign command, or one answer other than "released",
+// is enough, even if it was over before anybody looked.
 std::string Fsm::authority_problem(const FsmInput& input) const {
-  if (input.last_foreign_ns != foreign_at_arming_ns_) return "another LowCmd publisher";
-  if (!motion_service_released(input) || input.authority.last_not_released_ns != not_released_at_arming_ns_) {
+  if (input.last_foreign_ns != foreign_at_start_ns_) return "another LowCmd publisher";
+  if (!motion_service_released(input) || input.authority.last_not_released_ns != not_released_at_start_ns_) {
     return "motion service not confirmed released";
   }
   return "";
@@ -156,14 +166,6 @@ bool Fsm::tilted_too_far(const RobotState& state) const {
 void Fsm::operator_requests(const FsmInput& input) {
   const Requests& requests = input.requests;
   switch (mode_) {
-    case Mode::Idle:
-      if (requests.arm) {
-        try_to_arm(input);
-      } else if (requests.fixstand || requests.rl) {
-        refuse("arm first");
-      }
-      break;
-
     case Mode::Passive:
       if (requests.fixstand) {
         if (tilted_too_far(input.robot.state)) return refuse("FixStand: bad orientation");
@@ -186,21 +188,6 @@ void Fsm::operator_requests(const FsmInput& input) {
     case Mode::Silent:
       break;
   }
-}
-
-// Arming = the first moment at which this program may send. The times of the last foreign command and of the last
-// answer "not released" are remembered: any later one is a loss of authority.
-void Fsm::try_to_arm(const FsmInput& input) {
-  const std::string problem = state_problem(input);
-  if (!problem.empty()) return refuse("arm: LowState: " + problem);
-  if (input.robot.stop_chord) return refuse("arm: stop is pressed on the remote");
-  if (!motion_service_released(input)) return refuse("arm: motion service not confirmed released");
-  if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
-    return refuse("arm: another LowCmd publisher");
-  }
-  foreign_at_arming_ns_ = input.last_foreign_ns;
-  not_released_at_arming_ns_ = input.authority.last_not_released_ns;
-  go(Mode::Passive, "armed");
 }
 
 void Fsm::go(Mode mode, const std::string& reason) {

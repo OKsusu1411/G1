@@ -58,30 +58,32 @@ int main() {
   const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
   OperatorInput input(config);
   CHECK(input.velocity().vx == 0 && input.velocity().vy == 0 && input.velocity().wz == 0);
-  input.handle_key('x');  // no meaning
+  for (char key : {'x', 'j', 'l'}) input.handle_key(key);  // no meaning
   CHECK(input.take_message().empty());
   input.handle_key('w');
-  input.handle_key('l');
+  input.handle_key('d');
   CHECK_NEAR(input.velocity().vx, 0.1, 1e-6);
   CHECK_NEAR(input.velocity().wz, -0.1, 1e-6);
   for (int i = 0; i < 20; ++i) input.handle_key('w');
-  for (int i = 0; i < 20; ++i) input.handle_key('l');
+  for (int i = 0; i < 20; ++i) input.handle_key('d');
   CHECK_NEAR(input.velocity().vx, 1.5, 1e-6);  // stays inside the training range
   CHECK_NEAR(input.velocity().wz, -1.0, 1e-6);
   CHECK(input.velocity().vy == 0);
   CHECK(input.take_message() == "command vx 1.50 wz -1.00" && input.take_message().empty());
   for (int i = 0; i < 20; ++i) input.handle_key('s');
-  for (int i = 0; i < 30; ++i) input.handle_key('j');
+  for (int i = 0; i < 30; ++i) input.handle_key('a');
   CHECK_NEAR(input.velocity().vx, 0, 1e-6);
   CHECK_NEAR(input.velocity().wz, 1.0, 1e-6);
   input.take_message();
+  Requests requests = input.take_requests();
+  CHECK(!requests.fixstand && !requests.rl && !requests.stop && !requests.exit);  // w, a, s, d only change the velocity
 
   // every request is delivered once
-  for (char key : {'a', 'f', 'r'}) input.handle_key(key);
-  Requests requests = input.take_requests();
-  CHECK(requests.arm && requests.fixstand && requests.rl && !requests.stop && !requests.exit);
+  for (char key : {'f', 'r'}) input.handle_key(key);
   requests = input.take_requests();
-  CHECK(!requests.arm && !requests.fixstand && !requests.rl);
+  CHECK(requests.fixstand && requests.rl && !requests.stop && !requests.exit);
+  requests = input.take_requests();
+  CHECK(!requests.fixstand && !requests.rl);
 
   // a look before sending shows everything and takes nothing
   input.handle_key('f');

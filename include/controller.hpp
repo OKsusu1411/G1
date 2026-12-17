@@ -26,8 +26,10 @@ class Controller {
  public:
   Controller(const Config& config, Policy::Inference inference, OperatorInput& input);
 
-  void start();  // subscribes and opens the command topic; the network must be open. Nothing is sent yet
-  void run();    // the control loop; returns when the program should end
+  // Opens the topics, listens for 2 s and checks whether this program may begin to send. Throws if not. The network
+  // must be open. Nothing is sent here: run() sends the first command, and is called only if start() has returned.
+  void start();
+  void run();  // the control loop; returns when the program should end
   bool lost_authority() const { return fsm_.lost_authority(); }
   std::string report() const;  // counters as text
 

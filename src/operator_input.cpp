@@ -37,15 +37,14 @@ void OperatorInput::restore_terminal() {
 void OperatorInput::handle_key(char key) {
   const std::lock_guard<std::mutex> lock(mutex_);
   switch (key) {
-    case 'a': pending_.arm = true; return;
     case 'f': pending_.fixstand = true; return;
     case 'r': pending_.rl = true; return;
     case ' ': pending_.stop = true; return;
     case 'q': exit_ = true; return;
     case 'w': vx_ += kVelocityStep; break;
     case 's': vx_ -= kVelocityStep; break;
-    case 'j': wz_ += kVelocityStep; break;
-    case 'l': wz_ -= kVelocityStep; break;
+    case 'a': wz_ += kVelocityStep; break;
+    case 'd': wz_ -= kVelocityStep; break;
     default: return;
   }
   vx_ = std::clamp(vx_, config_.vx_range[0], config_.vx_range[1]);  // the policy knows only the range of its training

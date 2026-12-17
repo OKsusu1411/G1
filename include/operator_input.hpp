@@ -15,12 +15,12 @@
 namespace g1 {
 
 inline constexpr const char* kKeyHelp =
-    "keys: a arm (Passive) | f FixStand | r RL | space stop (Passive) | q exit | w/s vx +/-0.1 | j/l wz +/-0.1\n"
+    "keys: f FixStand | r RL | space stop (Passive) | q exit | w/s vx +/-0.1 | a/d wz +/-0.1\n"
     "remote: L2 + B stop (Passive)";
 
 struct Requests {
-  bool arm = false, fixstand = false, rl = false;  // activations
-  bool stop = false, exit = false;                 // always win over activations
+  bool fixstand = false, rl = false;  // activations
+  bool stop = false, exit = false;    // always win over activations
 };
 
 // Hardware mode starts only after a person has typed HARDWARE at a terminal.

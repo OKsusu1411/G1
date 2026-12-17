@@ -32,6 +32,7 @@ int run() {
   if (config.hardware) {
     std::printf("g1_ctrl: THIS CONTROLS THE ROBOT on interface %s, DDS domain %d.\n"
                 "The robot must be supported, and a stop that does not depend on this program must be in reach.\n"
+                "If the start checks pass, it begins to send damping commands by itself after 2 s.\n"
                 "Type HARDWARE to go on: ",
                 config.network_interface.c_str(), g1::kHardwareDomain);
     std::fflush(stdout);
@@ -44,18 +45,22 @@ int run() {
     g1::open_simulation_network();
   }
 
-  // 3. From here on Ctrl-C and a closed terminal mean: damping, then the end.
+  // 3. From here on Ctrl-C and a closed terminal end the program in order: with damping once it controls the motors.
   operator_input = &input;
   for (int signal : {SIGINT, SIGTERM, SIGHUP}) {
     std::signal(signal, [](int) { operator_input->request_exit(); });
   }
   std::signal(SIGPIPE, SIG_IGN);  // a closed terminal must not kill a controller that holds the robot
 
-  // 4. Control until exit or loss of authority. It starts in Idle and sends nothing before the arm key.
-  std::printf("g1_ctrl: %s mode, IDLE: nothing is sent before the arm key\n%s\n",
-              config.hardware ? "HARDWARE" : "simulation", g1::kKeyHelp);
+  // 4. Start checks. They throw if this program must not command the motors; then nothing has been sent.
+  std::printf("g1_ctrl: %s mode, start checks for 2 s, nothing is sent yet\n",
+              config.hardware ? "HARDWARE" : "simulation");
   std::fflush(stdout);
   controller.start();
+
+  // 5. Control until exit or loss of authority, beginning with damping in Passive.
+  std::printf("%s\n", g1::kKeyHelp);
+  std::fflush(stdout);
   input.start_keyboard();
   controller.run();
 

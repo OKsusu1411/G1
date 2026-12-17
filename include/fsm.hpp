@@ -1,15 +1,14 @@
 // The state machine of the controller. It decides; it never touches DDS, threads or the clock.
 //
-//   Idle ──arm──> Passive ──f──> FixStand ──r (after 3 s)──> RL
-//                    ^──────────────┴── stop or fault ────────┘
-//   any publishing mode ── authority lost ──> Silent (nothing is sent any more, the program ends)
-//   any publishing mode ── exit ──> Passive for 2 s, then the program ends
+//   start checks ──> Passive ──f──> FixStand ──r (after 3 s)──> RL
+//                       ^──────────────┴── stop or fault ────────┘
+//   any of these ── authority lost ──> Silent (nothing is sent any more, the program ends)
+//   any of these ── exit ──> Passive for 2 s, then Silent
 //
-// Idle      sends nothing.
 // Passive   damping only. No balance: a standing robot sinks down.
 // FixStand  moves the joints to the default pose in 3 s. No balance: the robot must be supported.
 // RL        the trained policy.
-// Silent    sends nothing, for ever.
+// Silent    sends nothing, for ever: the control loop ends.
 #ifndef G1_FSM_HPP
 #define G1_FSM_HPP
 
@@ -25,7 +24,7 @@
 
 namespace g1 {
 
-enum class Mode { Idle, Passive, FixStand, RL, Silent };
+enum class Mode { Passive, FixStand, RL, Silent };
 const char* to_string(Mode mode);
 
 // Everything a decision depends on.
@@ -41,6 +40,9 @@ class Fsm {
  public:
   explicit Fsm(const Config& config) : config_(config) {}
 
+  // Before the control loop: may this program begin to send? Throws if not. Afterwards the mode is Passive.
+  void start(const FsmInput& input);
+
   // The safety check and the transitions, once per cycle: faults first, then the operator's requests.
   void update(const FsmInput& input);
 
@@ -52,8 +54,7 @@ class Fsm {
   bool may_publish(const FsmInput& newest);
 
   Mode mode() const { return mode_; }
-  bool publishing() const { return mode_ == Mode::Passive || mode_ == Mode::FixStand || mode_ == Mode::RL; }
-  bool finished() const { return finished_; }  // end the control loop
+  bool finished() const { return mode_ == Mode::Silent; }
   bool lost_authority() const { return lost_authority_; }
 
   // The command of the current mode. `q_target` is used in RL only.
@@ -71,7 +72,6 @@ class Fsm {
   Fault first_fault(const FsmInput& input) const;
   void react(const Fault& fault, std::int64_t now_ns);
   void operator_requests(const FsmInput& input);
-  void try_to_arm(const FsmInput& input);
 
   std::string authority_problem(const FsmInput& input) const;  // empty = only this program commands the motors
   std::string state_problem(const FsmInput& input) const;      // empty = the LowState is usable
@@ -82,10 +82,10 @@ class Fsm {
 
   const Config config_;
 
-  Mode mode_ = Mode::Idle;
-  bool finished_ = false, exiting_ = false, lost_authority_ = false;
+  Mode mode_ = Mode::Passive;
+  bool exiting_ = false, lost_authority_ = false;
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
-  std::int64_t foreign_at_arming_ns_ = 0, not_released_at_arming_ns_ = 0;
+  std::int64_t foreign_at_start_ns_ = 0, not_released_at_start_ns_ = 0;
   std::int64_t command_state_ns_ = 0;  // reception time of the LowState from which this cycle computes its command
   JointArray fixstand_start_q_{};
   std::vector<std::string> events_;

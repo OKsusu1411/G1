@@ -1,5 +1,5 @@
 // The whole control loop against a fake robot, over real DDS on domain 1 / lo. One scenario per start:
-//   test_loopback normal|policy_faults|state_faults|foreign_command|stop_during_inference|blocked_terminal|blocked_pipe
+//   test_loopback normal|start_checks|policy_faults|state_faults|foreign_command|stop_during_inference|blocked_terminal|blocked_pipe
 // The fake robot sends LowState at 500 Hz and records every LowCmd. The inference is a function of the test.
 #include <fcntl.h>
 
@@ -35,7 +35,7 @@ struct Received {
 struct World {
   std::mutex mutex;
   std::vector<Received> commands;
-  std::atomic<bool> robot_on{true};
+  std::atomic<bool> robot_on{true}, wrong_machine{false};
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
   std::atomic<bool> inferring{false}, stop_chord{false};
@@ -45,7 +45,7 @@ struct World {
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
   Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
   OperatorInput input{config};
-  Controller* controller = nullptr;
+  Controller* controller = nullptr;  // the newest one
   std::thread robot, loop;
   std::atomic<bool> loop_ended{false};
 
@@ -64,19 +64,37 @@ struct World {
         LowStateMsg message = robot_message(tick);
         if (stop_chord) message.wireless_remote()[2] = 0x20;  // L2
         if (stop_chord) message.wireless_remote()[3] = 0x02;  // B
+        if (wrong_machine) message.mode_machine(4);
         seal(message);
         if (robot_on) state.Write(message);
         std::this_thread::sleep_until(next += std::chrono::milliseconds(2));
       }
     });
+  }
+
+  // Empty = started. Otherwise the reason of the refusal; then the control loop does not run, as in main().
+  std::string start() {
     controller = new Controller(config, [this](const std::vector<float>& o) { return infer(o); }, input);
-    controller->start();
-    loop = std::thread([this] {
-      controller->run();
-      loop_ended = true;
-    });
-    wait_ms(700);
-    CHECK(count() == 0);  // nothing is sent in Idle
+    const std::size_t before = damping_count();
+    std::string refusal;
+    try {
+      controller->start();
+    } catch (const std::runtime_error& error) {
+      refusal = error.what();
+    }
+    CHECK(damping_count() == before);  // not one command during the start checks
+    if (refusal.empty()) {
+      loop = std::thread([this] {
+        controller->run();
+        loop_ended = true;
+      });
+      wait_ms(100);
+    }
+    return refusal;
+  }
+  std::size_t damping_count() {  // commands of the controller in Passive; the foreign ones of the tests have no damping
+    const std::lock_guard<std::mutex> lock(mutex);
+    return static_cast<std::size_t>(std::count_if(commands.begin(), commands.end(), [](const auto& c) { return c.damping(); }));
   }
 
   // Marks the left elbow with a target that no other mode produces.
@@ -107,10 +125,6 @@ struct World {
     return commands.back();
   }
   void to_rl() {
-    if (count() == 0) {
-      input.handle_key('a');
-      wait_ms(100);
-    }
     input.handle_key('f');
     wait_ms(3100);
     input.handle_key('r');
@@ -135,9 +149,8 @@ struct World {
 };
 
 void normal(World& world) {
-  world.input.handle_key('a');
   wait_ms(200);
-  CHECK(world.last().damping());
+  CHECK(world.last().damping());  // Passive without any key
   const std::size_t start = world.count();
   wait_ms(1000);
   CHECK_NEAR(world.count() - start, 100, 3);  // 100 Hz on the wire
@@ -162,6 +175,45 @@ void normal(World& world) {
   CHECK(world.last().damping());
   CHECK_NEAR(static_cast<double>(world.last().time_ns - exit_start) * 1e-9, 2.0, 0.05);  // damping for 2 s, then silence
   CHECK(!world.controller->lost_authority());
+}
+
+// Every reason to refuse the start, on the wire: no command at all. Afterwards a start works.
+void start_checks(World& world) {
+  const auto refused = [&](const std::string& reason) {
+    const std::string refusal = world.start();
+    if (refusal.find(reason) == std::string::npos) std::printf("refusal: '%s'\n", refusal.c_str());
+    CHECK(refusal.find("start refused, nothing was sent") == 0 && refusal.find(reason) != std::string::npos);
+    wait_ms(200);
+    CHECK(world.damping_count() == 0);
+  };
+  world.robot_on = false;
+  refused("LowState: none received");
+  world.robot_on = true;
+  world.wrong_machine = true;
+  refused("LowState: wrong mode_machine");
+  world.wrong_machine = false;
+  world.stop_chord = true;
+  refused("stop is pressed");
+  world.stop_chord = false;
+  world.input.request_exit();  // Ctrl-C while the checks are running
+  refused("exit requested");
+  world.input.take_requests();
+  CHECK(world.count() == 0);
+
+  std::atomic<bool> sending{true};
+  std::thread foreign([&] {
+    while (sending) {
+      world.foreign.Write(encode(JointCommand{}));
+      wait_ms(50);
+    }
+  });
+  refused("another LowCmd publisher");
+  sending = false;
+  foreign.join();
+
+  CHECK(world.start().empty());
+  CHECK(world.last().damping());
+  world.exit();
 }
 
 void policy_faults(World& world) {
@@ -225,18 +277,7 @@ void state_faults(World& world) {
 }
 
 void foreign_command(World& world) {
-  // a foreign program before arming: refused
-  JointCommand zero{};
-  world.foreign.Write(encode(zero));
-  wait_ms(50);
-  const std::size_t start = world.count();
-  world.input.handle_key('a');
-  wait_ms(200);
-  CHECK(world.count() == start);
-  wait_ms(400);
-  world.input.handle_key('a');
-  wait_ms(200);
-  CHECK(world.count() > start);
+  const JointCommand zero{};
   world.to_rl();
   const std::int64_t sent = now_ns();
   world.foreign.Write(encode(zero));
@@ -313,7 +354,9 @@ int main(int argc, char** argv) {
   const bool blocked = name == "blocked_terminal" || name == "blocked_pipe";
   const int original_output = blocked ? block_output(name == "blocked_terminal") : STDOUT_FILENO;
   auto& world = *new World;
+  if (name != "start_checks") CHECK(world.start().empty());
   if (name == "normal") normal(world);
+  else if (name == "start_checks") start_checks(world);
   else if (name == "policy_faults") policy_faults(world);
   else if (name == "state_faults") state_faults(world);
   else if (name == "foreign_command") foreign_command(world);
