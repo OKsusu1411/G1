@@ -55,6 +55,7 @@ class Fsm {
   bool publishing() const { return mode_ == Mode::Passive || mode_ == Mode::FixStand || mode_ == Mode::RL; }
   bool finished() const { return finished_; }  // end the control loop
   bool lost_authority() const { return lost_authority_; }
+
   // The command of the current mode. `q_target` is used in RL only.
   JointCommand command(std::int64_t now_ns, const JointArray& q_target) const;
 
