@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -25,11 +26,13 @@ void print_line(int console, const std::string& text) {
 int open_console(bool hardware) {
   struct stat output {};
   const bool known = fstat(STDOUT_FILENO, &output) == 0;
-  if (known && S_ISREG(output.st_mode) && !hardware) return STDOUT_FILENO;
-  const bool can_be_non_blocking = known && (S_ISCHR(output.st_mode) || S_ISFIFO(output.st_mode));
-  const int console = can_be_non_blocking ? open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY) : -1;
-  if (console < 0) throw std::runtime_error("standard output must be a terminal or a pipe, in simulation also a file");
-  return console;
+  const bool pseudo_terminal = known && S_ISCHR(output.st_mode) && major(output.st_rdev) >= 136 && major(output.st_rdev) <= 143;
+  if (pseudo_terminal || (known && S_ISFIFO(output.st_mode))) {
+    const int console = open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY);
+    if (console >= 0) return console;
+  }
+  if (hardware) throw std::runtime_error("mode hw: standard output must be a terminal window, SSH or a pipe");
+  return STDOUT_FILENO;
 }
 
 Controller::Controller(const Config& config, Policy::Inference inference, OperatorInput& input)

@@ -15,9 +15,9 @@
 
 namespace g1 {
 
-// Descriptor for the messages of the control loop: a terminal or a pipe is opened a second time without blocking, so that
-// a write never waits. (O_NONBLOCK on standard output itself would also change it for the shell.) Writing to a file can
-// wait for the disk: only in simulation. Throws if that is not possible.
+// Descriptor for the messages of the control loop. A pseudo terminal (window, SSH, tmux) or a pipe is opened a second
+// time without blocking, so that a write never waits. (O_NONBLOCK on standard output itself would also change it for the
+// shell.) Anything else can wait for a disk or the kernel's console: used as it is in simulation, refused in hardware mode.
 int open_console(bool hardware);
 
 // Must never be destroyed once start() was called: callbacks of the SDK use it. End the program with finish_process().

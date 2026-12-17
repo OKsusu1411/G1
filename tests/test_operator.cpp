@@ -25,10 +25,10 @@ int main() {
   CHECK(!confirms("HARDWARE \n", true));
   CHECK(!confirms("yes\n", true));
 
-  // ---- Output of the control loop: never to a file in hardware mode, where a write could wait for the disk
+  // ---- Output of the control loop: in hardware mode only where a write cannot wait
   const auto console_for = [](const char* output, bool hardware) {
     const int original = dup(STDOUT_FILENO);
-    const int file = open(output, O_WRONLY);
+    const int file = open(output, O_WRONLY | O_NOCTTY);
     dup2(file, STDOUT_FILENO);
     close(file);
     std::string result;
@@ -44,9 +44,14 @@ int main() {
     return result;
   };
   const std::string file = write_file("g1_test_output", "");
-  CHECK(console_for(file.c_str(), true) == "refused");
-  CHECK(console_for(file.c_str(), false) == "blocking");
-  CHECK(console_for("/dev/null", true) == "non-blocking");
+  const int terminal = posix_openpt(O_RDWR | O_NOCTTY);
+  grantpt(terminal);
+  unlockpt(terminal);
+  CHECK(console_for(ptsname(terminal), true) == "non-blocking");
+  for (const char* other : {file.c_str(), "/dev/null"}) {
+    CHECK(console_for(other, true) == "refused");
+    CHECK(console_for(other, false) == "blocking");
+  }
   std::filesystem::remove(file);
 
   // ---- Keys
