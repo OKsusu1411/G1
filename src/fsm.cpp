@@ -199,12 +199,12 @@ std::vector<std::string> Fsm::take_events() { return std::exchange(events_, {});
 // ----------------------------------------------------------------------------------------------------------- command
 
 JointCommand Fsm::command(std::int64_t now_ns, const JointArray& q_target) const {
-  if (mode_ == Mode::RL) return make_policy_command(config_, q_target);
+  if (mode_ == Mode::RL) return set_policy_command(config_, q_target);
   if (mode_ == Mode::FixStand) {
     const double progress = static_cast<double>(now_ns - mode_start_ns_) / static_cast<double>(kFixStandDurationNs);
-    return make_fixstand_command(config_, fixstand_start_q_, progress);
+    return set_fixstand_command(config_, fixstand_start_q_, progress);
   }
-  return make_passive_command();
+  return set_passive_command();
 }
 
 }  // namespace g1

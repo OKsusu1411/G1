@@ -48,7 +48,7 @@ int main() {
   for (int entry = 0; entry < kJoints; ++entry) {
     Action action{};
     action[entry] = 20;
-    const JointArray target = make_policy_command(config, action_to_target(config, action)).q;
+    const JointArray target = set_policy_command(config, action_to_target(config, action)).q;
     const int joint = entry < 11 ? config.arm_joint_order[entry] : config.leg_joint_order[entry - 11];
     for (int i = 0; i < kJoints; ++i) CHECK_NEAR(target[i], config.default_joint_pos[i] + (i == joint ? 10 : 0), 1e-6);
   }

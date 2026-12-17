@@ -22,15 +22,15 @@ struct JointCommand {
 
 // Damping only (kp = 0, so q has no effect): tau = -kd * dq_measured. It takes energy out of every motion, whatever the
 // pose is. It does not hold the robot up.
-JointCommand make_passive_command();
+JointCommand set_passive_command();
 
 // Straight line from the pose at entry (progress 0) to the default pose (progress 1), with the training gains.
 // Brings the joints to the start pose of the policy. There is no balance control: the robot must be supported.
-JointCommand make_fixstand_command(const Config& config, const JointArray& start_q, double progress);
+JointCommand set_fixstand_command(const Config& config, const JointArray& start_q, double progress);
 
 // Joint target of the policy with the training gains. The policy makes torque through the distance between target and
 // measured position, so a target outside the joint range can be intended. It is not clamped, as in the training.
-JointCommand make_policy_command(const Config& config, const JointArray& q_target);
+JointCommand set_policy_command(const Config& config, const JointArray& q_target);
 
 }  // namespace g1
 
