@@ -1,0 +1,30 @@
+// Is the robot's own motion controller switched off? Hardware mode only.
+// The motion service is asked every 0.5 s in a separate thread, because the question blocks. Only the read-only
+// CheckMode is used: this program never releases or selects a motion mode. The operator does that.
+#pragma once
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+namespace g1 {
+
+struct AuthorityStatus {
+  std::int64_t checked_ns = 0;  // time of the last answer or failure; 0 = never asked
+  bool answered = false;        // the service answered
+  std::string active_mode;      // name of the active motion mode; empty = none
+  bool released() const { return answered && active_mode.empty(); }
+};
+
+class MotionServiceMonitor {
+ public:
+  void start();  // starts the thread, which runs until the process ends: the monitor must never be destroyed
+  AuthorityStatus latest() const;
+
+ private:
+  void poll();
+  mutable std::mutex mutex_;
+  AuthorityStatus latest_;
+};
+
+}  // namespace g1

@@ -1,0 +1,32 @@
+# Every test is a plain program with a hard time limit. Exit code 77 = a local file is missing, reported as "Skipped".
+function(g1_test name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE g1_control)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+  target_compile_definitions(${name} PRIVATE SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endfunction()
+function(g1_run name)  # NAME PROGRAM [ARGUMENT...]
+  add_test(NAME ${name} COMMAND timeout -k 5 60 ${ARGN})
+  set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
+endfunction()
+
+foreach(name test_config test_operator test_policy test_fsm)
+  g1_test(${name})
+  g1_run(${name} $<TARGET_FILE:${name}>)
+endforeach()
+
+# These use DDS domain 1 on lo, one at a time.
+g1_test(test_io)
+g1_run(test_io $<TARGET_FILE:test_io>)
+g1_test(test_loopback)
+set(loopback_tests test_io)
+foreach(scenario normal policy_faults state_faults foreign_command stop_during_inference direct_rl)
+  g1_run(loopback_${scenario} $<TARGET_FILE:test_loopback> ${scenario})
+  list(APPEND loopback_tests loopback_${scenario})
+endforeach()
+g1_test(test_tools)
+g1_run(test_tools $<TARGET_FILE:test_tools> $<TARGET_FILE:g1_diagnostics> $<TARGET_FILE:g1_logger>)
+list(APPEND loopback_tests test_tools)
+g1_run(tools_are_read_only bash ${CMAKE_CURRENT_SOURCE_DIR}/test_no_sending_code.sh ${CMAKE_BINARY_DIR})
+set_tests_properties(${loopback_tests} PROPERTIES RESOURCE_LOCK dds_domain_1)
+g1_run(test_libraries bash ${CMAKE_CURRENT_SOURCE_DIR}/test_libraries.sh ${CMAKE_BINARY_DIR} ${DDS_LIB})

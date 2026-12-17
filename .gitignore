@@ -1,2 +1,5 @@
 build/
 build-*/
+# recorded training samples and logs stay local
+tests/data/
+*.csv

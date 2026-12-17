@@ -1,0 +1,29 @@
+// Joint commands for the PD controller inside the motors (motor-side PD):
+//   tau_motor = kp * (q - q_measured) + kd * (dq - dq_measured) + tau
+// We send q, dq, kp, kd and tau; the torque is computed by the robot, never here.
+#pragma once
+
+#include "config.hpp"
+#include "types.hpp"
+
+namespace g1 {
+
+struct JointCommand {
+  JointArray q{};    // target position [rad]
+  JointArray dq{};   // target velocity [rad/s], always 0
+  JointArray kp{};   // stiffness [N m/rad]
+  JointArray kd{};   // damping [N m s/rad]
+  JointArray tau{};  // feed-forward torque [N m], always 0
+};
+
+// Damping only (kp = 0): slows the joints down. It does not hold the robot up.
+JointCommand make_passive_command(const Config& config);
+
+// Straight line from the pose at entry (progress 0) to the default pose (progress 1), with the training gains.
+// Brings the joints to the start pose of the policy. There is no balance control: the robot must be supported.
+JointCommand make_fixstand_command(const Config& config, const JointArray& start_q, double progress);
+
+// Joint target of the policy with the training gains. The target is not clamped (decision O12).
+JointCommand make_policy_command(const Config& config, const JointArray& q_target);
+
+}  // namespace g1

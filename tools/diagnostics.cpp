@@ -1,0 +1,170 @@
+// g1_diagnostics: is the robot in the condition the controller expects? Read-only: it only subscribes and asks the
+// motion service for its state (CheckMode). It is not linked with the code that sends commands.
+//
+//   g1_diagnostics sim|INTERFACE [SECONDS]
+//
+// Listens for SECONDS (default 5) and prints one report. Exit code 0 = no line says PROBLEM.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unitree/idl/hg/LowCmd_.hpp>
+
+#include "authority.hpp"
+#include "config.hpp"
+#include "gamepad.hpp"
+#include "io.hpp"
+
+namespace {
+
+// Shared with the SDK callbacks, which can run until the process ends: static lifetime.
+std::mutex mutex;
+g1::LowStateMsg newest;  // as received, also if it is invalid
+std::uint64_t received = 0, commands = 0;
+std::uint16_t buttons_seen = 0;
+
+int problems = 0;
+
+// One line of the report. Without `ok` the line is information only.
+void line(const char* verdict, const char* name, const char* format, ...) {
+  std::printf("%-8s %-16s ", verdict, name);
+  va_list arguments;
+  va_start(arguments, format);
+  std::vprintf(format, arguments);
+  va_end(arguments);
+  std::printf("\n");
+}
+const char* verdict(bool ok) {
+  problems += ok ? 0 : 1;
+  return ok ? "ok" : "PROBLEM";
+}
+
+void report(const g1::Config& config, const g1::StateSnapshot& robot, const g1::StateReader::Counters& counters,
+            const g1::AuthorityStatus& service, bool hardware, double seconds) {
+  const std::lock_guard<std::mutex> lock(mutex);
+  const double rate = static_cast<double>(received) / seconds;
+  line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
+  if (received == 0) return;
+
+  line(verdict(newest.mode_machine() == g1::kModeMachine), "machine type", "mode_machine %d, expected %d",
+       int{newest.mode_machine()}, int{g1::kModeMachine});
+  line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
+       int{newest.mode_pr()}, int{g1::kModePr});
+  line(verdict(counters.rejected_total() == 0), "validity", "%u valid, %u rejected%s%s", counters.accepted,
+       counters.rejected_total(), counters.rejected_total() > 0 ? ", last reason: " : "",
+       counters.rejected_total() > 0 ? g1::to_string(robot.last_reject) : "");
+  if (robot.received_ns == 0) return;  // nothing valid to look at
+
+  const double gap_ms = static_cast<double>(std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns)) * 1e-6;
+  line(verdict(gap_ms <= config.control.state_timeout_s * 1e3), "freshness", "longest time without a valid message %.1f ms",
+       gap_ms);
+
+  int enabled = 0, hottest = 0, unused_active = 0;
+  for (int slot = 0; slot < g1::kMotorSlots; ++slot) {
+    const auto& motor = newest.motor_state()[static_cast<std::size_t>(slot)];
+    const auto joint = std::find(g1::kJointSlots.begin(), g1::kJointSlots.end(), slot);
+    if (joint == g1::kJointSlots.end()) {
+      unused_active += motor.mode() != 0 ? 1 : 0;
+    } else {
+      enabled += motor.mode() == 1 ? 1 : 0;
+    }
+  }
+  // Information only: whether the motors report mode 1 before the first command of a program is not known.
+  line("info", "motor slots", "%d of %d joints report mode 1, %d slots without a motor report a mode", enabled,
+       g1::kJoints, unused_active);
+  for (int i = 0; i < g1::kJoints; ++i) {
+    if (robot.state.motor_error[i] != 0) {
+      line(verdict(false), "motor status", "%s: 0x%x", config.joints[i].name.c_str(), robot.state.motor_error[i]);
+    }
+    if (robot.state.winding_temp[i] > robot.state.winding_temp[hottest]) hottest = i;
+  }
+  line("info", "temperature", "hottest winding: %s, %d deg C", config.joints[hottest].name.c_str(),
+       int{robot.state.winding_temp[hottest]});
+
+  const auto gravity = g1::projected_gravity(robot.state.quaternion);
+  line("info", "pelvis IMU", "tilt %.3f rad, gravity in the pelvis frame (%.2f, %.2f, %.2f), gyro (%.2f, %.2f, %.2f) rad/s",
+       g1::tilt(robot.state.quaternion), gravity[0], gravity[1], gravity[2], robot.state.gyro[0], robot.state.gyro[1],
+       robot.state.gyro[2]);
+  if (robot.torso.received_ns == 0) {
+    line("info", "torso IMU", "no message (not used for control)");
+  } else {
+    line("info", "torso IMU", "tilt %.3f rad", g1::tilt(robot.torso.quaternion));
+  }
+  const g1::Gamepad pad = g1::decode_gamepad(robot.state.remote);
+  line("info", "remote", "buttons seen 0x%04x%s, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen,
+       robot.stop_chord ? ", L2 + B seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
+
+  // Positions, so that a person can compare them with the robot: zero offsets and signs cannot be checked by software.
+  for (int i = 0; i < g1::kJoints; ++i) {
+    line("info", "joint", "slot %2d %-27s q %7.3f rad, dq %7.3f rad/s", g1::kJointSlots[i], config.joints[i].name.c_str(),
+         robot.state.q[i], robot.state.dq[i]);
+  }
+
+  line(verdict(commands == 0), "LowCmd", "%llu messages from a program that commands the motors",
+       static_cast<unsigned long long>(commands));
+  if (!hardware) {
+    line("info", "motion service", "not asked in simulation");
+  } else if (!service.answered) {
+    line(verdict(false), "motion service", "no answer");
+  } else {
+    line(verdict(service.active_mode.empty()), "motion service", "active mode: %s",
+         service.active_mode.empty() ? "none" : service.active_mode.c_str());
+  }
+}
+
+int run(const std::string& network, int seconds) {
+  const g1::Config config = g1::Config::load(G1_DEFAULT_CONFIG);
+  const bool hardware = network != "sim";
+  if (hardware) {
+    g1::open_hardware_network(config.hardware_domain, network);
+  } else {
+    g1::open_simulation_network();
+  }
+  // Never destroyed: a callback may still run when the program ends.
+  auto& reader = *new g1::StateReader;
+  auto& service = *new g1::MotionServiceMonitor;
+  auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
+  auto& lowcmd = *new unitree::robot::ChannelSubscriber<unitree_hg::msg::dds_::LowCmd_>("rt/lowcmd");
+  reader.start();
+  if (hardware) service.start();
+  raw.InitChannel([](const void* message) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    newest = *static_cast<const g1::LowStateMsg*>(message);
+    buttons_seen = static_cast<std::uint16_t>(buttons_seen | g1::decode_gamepad(newest.wireless_remote()).buttons);
+    ++received;
+  });
+  lowcmd.InitChannel([](const void*) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    ++commands;
+  });
+  std::printf("g1_diagnostics: listening for %d s\n", seconds);
+  std::fflush(stdout);
+  std::this_thread::sleep_for(std::chrono::seconds(seconds));
+  const auto counters = reader.counters();
+  report(config, reader.read(), counters, service.latest(), hardware, seconds);
+  std::printf("g1_diagnostics: %d problem(s)\n", problems);
+  return problems == 0 ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const int seconds = argc == 3 ? std::atoi(argv[2]) : 5;
+  if (argc < 2 || argc > 3 || seconds < 1) {
+    std::fprintf(stderr, "g1_diagnostics sim|INTERFACE [SECONDS]   (read-only; sim = simulator on this computer)\n");
+    return 2;
+  }
+  int code = 1;
+  try {
+    code = run(argv[1], seconds);
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "g1_diagnostics: %s\n", error.what());
+  }
+  g1::finish_process(code);
+}

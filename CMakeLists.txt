@@ -1,66 +1,89 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.16)  # Ubuntu 20.04 on the Jetson
 project(g1_deployment LANGUAGES CXX)
 
-set(UNITREE_SDK2_DIR "/home/unitree/Repos/unitree_sdk2" CACHE PATH
-    "Path to a Unitree SDK2 checkout")
-if(NOT EXISTS "${UNITREE_SDK2_DIR}/include/unitree/robot/channel/channel_subscriber.hpp")
-    message(FATAL_ERROR "Set UNITREE_SDK2_DIR to a Unitree SDK2 checkout")
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-set(BUILD_EXAMPLES OFF CACHE BOOL "Build Unitree SDK2 examples")
-add_subdirectory("${UNITREE_SDK2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/unitree_sdk2" EXCLUDE_FROM_ALL)
+# ---------------------------------------------------------------------------------------------------- Dependencies
+# Nothing is downloaded or installed here. See docs/build.md for the versions and where to get them.
+set(UNITREE_SDK2_DIR "$ENV{HOME}/Repos/unitree_sdk2" CACHE PATH "Checkout of unitree_sdk2")
+set(ONNXRUNTIME_ROOT "$ENV{HOME}/onnxruntime" CACHE PATH "Unpacked official ONNX Runtime 1.22.0 CPU package")
 
-find_package(yaml-cpp CONFIG REQUIRED)
-
-add_executable(g1_control
-    g1_control/src/logger.cpp
-    g1_control/src/g1_23dof/io.cpp
-)
-target_include_directories(g1_control PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/g1_control/lib/g1_23dof"
-)
-target_compile_features(g1_control PRIVATE cxx_std_17)
-set_target_properties(g1_control PROPERTIES CXX_EXTENSIONS OFF)
-if(TARGET yaml-cpp::yaml-cpp)
-    set(G1_YAML_TARGET yaml-cpp::yaml-cpp)
-elseif(TARGET yaml-cpp)
-    set(G1_YAML_TARGET yaml-cpp)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  set(SDK_ARCH aarch64)
 else()
-    message(FATAL_ERROR "yaml-cpp package did not export a CMake target")
+  set(SDK_ARCH x86_64)
 endif()
-target_link_libraries(g1_control PRIVATE unitree_sdk2 ${G1_YAML_TARGET})
-
-# ROS 2 may place a different libddsc.so.0 on LD_LIBRARY_PATH. Keep SDK2's
-# C and C++ Cyclone DDS libraries together, including transitive loads.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(g1_control PRIVATE "LINKER:--disable-new-dtags")
+set(SDK_LIB "${UNITREE_SDK2_DIR}/lib/${SDK_ARCH}")
+set(DDS_LIB "${UNITREE_SDK2_DIR}/thirdparty/lib/${SDK_ARCH}")
+foreach(file "${SDK_LIB}/libunitree_sdk2.a" "${DDS_LIB}/libddsc.so" "${DDS_LIB}/libddscxx.so")
+  if(NOT EXISTS "${file}")
+    message(FATAL_ERROR "missing ${file}: set UNITREE_SDK2_DIR to a checkout of unitree_sdk2")
+  endif()
+endforeach()
+if(NOT EXISTS "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so")
+  message(FATAL_ERROR "missing ${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so: set ONNXRUNTIME_ROOT")
+endif()
+file(STRINGS "${ONNXRUNTIME_ROOT}/VERSION_NUMBER" ORT_VERSION)
+if(NOT ORT_VERSION STREQUAL "1.22.0")
+  message(FATAL_ERROR "ONNX Runtime 1.22.0 is required, found ${ORT_VERSION}")
 endif()
 
-option(BUILD_G1_POLICY "Build the ONNX Runtime policy controller" OFF)
-if(BUILD_G1_POLICY)
-    set(ONNXRUNTIME_ROOT "" CACHE PATH "Path to an ONNX Runtime CPU distribution")
-    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
-        HINTS "${ONNXRUNTIME_ROOT}"
-        PATH_SUFFIXES include include/onnxruntime/core/session)
-    find_library(ONNXRUNTIME_LIBRARY onnxruntime
-        HINTS "${ONNXRUNTIME_ROOT}"
-        PATH_SUFFIXES lib lib64)
-    if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
-        message(FATAL_ERROR "Set ONNXRUNTIME_ROOT to an ONNX Runtime CPU distribution")
-    endif()
+find_package(Threads REQUIRED)
+find_package(yaml-cpp REQUIRED)
+set(YAML_CPP yaml-cpp)  # name of the target up to version 0.7
+if(TARGET yaml-cpp::yaml-cpp)
+  set(YAML_CPP yaml-cpp::yaml-cpp)
+endif()
 
-    add_executable(g1_policy
-        g1_control/src/g1_control.cpp
-        g1_control/src/g1_23dof/io.cpp
-        g1_control/src/g1_23dof/pd_controller.cpp
-        g1_control/src/g1_23dof/policy.cpp)
-    target_include_directories(g1_policy PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/g1_control/lib/g1_23dof"
-        "${ONNXRUNTIME_INCLUDE_DIR}")
-    target_compile_features(g1_policy PRIVATE cxx_std_17)
-    set_target_properties(g1_policy PROPERTIES CXX_EXTENSIONS OFF)
-    target_link_libraries(g1_policy PRIVATE unitree_sdk2 ${G1_YAML_TARGET} "${ONNXRUNTIME_LIBRARY}")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_link_options(g1_policy PRIVATE "LINKER:--disable-new-dtags")
-    endif()
+# The SDK is used as it is delivered: one static library and its own two CycloneDDS libraries.
+add_library(unitree_sdk INTERFACE)
+target_include_directories(unitree_sdk SYSTEM INTERFACE "${UNITREE_SDK2_DIR}/include"
+  "${UNITREE_SDK2_DIR}/thirdparty/include" "${UNITREE_SDK2_DIR}/thirdparty/include/ddscxx")
+target_link_libraries(unitree_sdk INTERFACE "${SDK_LIB}/libunitree_sdk2.a" "${DDS_LIB}/libddsc.so"
+  "${DDS_LIB}/libddscxx.so" Threads::Threads rt)
+
+add_library(onnxruntime INTERFACE)
+target_include_directories(onnxruntime SYSTEM INTERFACE "${ONNXRUNTIME_ROOT}/include")
+target_link_libraries(onnxruntime INTERFACE "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so")
+
+# ROS 2 puts another CycloneDDS on LD_LIBRARY_PATH. Old-style RPATH is searched before that variable, and also for the
+# libraries of our libraries, so our programs always use the DDS of the SDK. Nothing else on the computer changes.
+add_link_options("LINKER:--disable-new-dtags")
+
+# -------------------------------------------------------------------------------------------------------- Programs
+add_library(g1_base STATIC src/config.cpp src/io.cpp src/authority.cpp)  # receives only
+target_include_directories(g1_base PUBLIC include)
+target_link_libraries(g1_base PUBLIC unitree_sdk ${YAML_CPP})
+
+add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/controller_log.cpp src/fsm.cpp
+  src/joint_command.cpp src/operator_input.cpp src/options.cpp src/policy.cpp src/sha256.cpp)
+target_link_libraries(g1_control PUBLIC g1_base onnxruntime)
+
+add_executable(g1_ctrl src/main.cpp)
+target_link_libraries(g1_ctrl PRIVATE g1_control)
+
+# The read-only tools do not link g1_control: they contain no code that could command a motor.
+add_executable(g1_logger tools/logger.cpp)
+target_link_libraries(g1_logger PRIVATE g1_base)
+add_executable(g1_diagnostics tools/diagnostics.cpp)
+target_link_libraries(g1_diagnostics PRIVATE g1_base)
+
+foreach(target g1_base g1_control g1_ctrl g1_logger g1_diagnostics)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
+endforeach()
+foreach(target g1_ctrl g1_diagnostics)
+  target_compile_definitions(${target} PRIVATE G1_DEFAULT_CONFIG="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")
+endforeach()
+
+# ----------------------------------------------------------------------------------------------------------- Tests
+option(G1_BUILD_TESTS "Build the tests (no test needs or uses a robot)" ON)
+if(G1_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
 endif()

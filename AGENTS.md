@@ -1,0 +1,18 @@
+# AGENTS.md — rules for coding agents
+
+Onboard controller for the Unitree G1 23-DoF (`mode_machine` 10), C++17. Start with `README.md`; details in `docs/`.
+
+## Hard boundaries
+- **Agents never run the hardware path.** Never start `g1_ctrl --mode hw`, and never give `g1_logger` or `g1_diagnostics` anything but `sim`, not on loopback and not in a copy either. Never touch the robot network, the motion service or the Jetson. People do all hardware steps.
+- Simulation uses DDS domain **1** on **`lo`**, compiled in. Do not weaken the checks of the command line or the confirmation of hardware mode.
+- Run programs under `timeout -k 5 <s>`, one controller at a time. Stop only processes you started. No `sudo`. Ask before installing, downloading or pushing.
+
+## Design rules
+- One control loop, 100 Hz, one thread. Do not add a policy thread, decimation or a target buffer. If timing is not met, report it.
+- All safety decisions are in `fsm.cpp`. Read-only tools link `g1_base` only and must stay free of code that sends commands.
+- The training export in `config/training/` is the source of truth for gains, default pose, joint order and scales. Do not tune them.
+- No new clamp, torque limit or changed threshold without evidence and an independent review.
+- Never relax a test limit to make a test pass. Report what was not run as NOT RUN.
+
+## Not for this public repository
+Trained policies, recorded training samples, raw robot logs, unpublished results, credentials, personal paths.
