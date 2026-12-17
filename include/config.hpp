@@ -1,5 +1,6 @@
 // Configuration of robot and policy: config/g1_23dof.yaml, read once at start. Field names = keys of the file.
-#pragma once
+#ifndef G1_CONFIG_HPP
+#define G1_CONFIG_HPP
 
 #include <yaml-cpp/yaml.h>
 
@@ -16,29 +17,24 @@
 namespace g1 {
 
 struct Config {
+  bool hardware = false;          // mode: sim or hw
+  std::string network_interface;  // hardware only; simulation always uses lo
+
   double control_frequency_hz = 0;
 
   JointArray default_joint_pos{};  // [rad]       the policy's actions are offsets from it
   JointArray joint_stiffness{};    // [N m/rad]   kp, sent to the motors in FixStand and RL
   JointArray joint_damping{};      // [N m s/rad] kd
 
-  std::string policy_path, training_export_path;      // relative paths in the file start at the folder of the file
+  std::string policy_path;                            // a relative path in the file starts at the folder of the file
   std::vector<int> arm_joint_order, leg_joint_order;  // joint index of each policy entry; names in the file
   int history_length = 0;                             // earlier frames per agent, besides the current one
   double action_scale = 0, gait_phase_period_s = 0;
-  std::array<double, 2> vx_range{}, vy_range{}, wz_range{};  // velocity command [m/s], [m/s], [rad/s]
+  std::array<double, 2> vx_range{}, wz_range{};  // velocity command, forward [m/s] and turn rate [rad/s]
 };
 
 inline void require(bool ok, const std::string& what) {
   if (!ok) throw std::runtime_error("config: " + what);
-}
-
-inline YAML::Node load_yaml(const std::string& path) {
-  try {
-    return YAML::LoadFile(path);
-  } catch (const YAML::Exception& error) {
-    throw std::runtime_error("config: cannot read " + path + ": " + error.what());
-  }
 }
 
 template <class T>
@@ -59,10 +55,21 @@ void load_array(std::array<T, size>& values, const YAML::Node& file, const std::
   std::copy(list.begin(), list.end(), values.begin());
 }
 
-// Throws std::runtime_error that names the key. Whether the values belong to the policy is checked in policy.hpp.
+// Throws std::runtime_error that names the key. That the values belong to the policy is checked by the tests.
 inline Config load_config(const std::string& path) {
-  const YAML::Node file = load_yaml(path);
+  YAML::Node file;
+  try {
+    file = YAML::LoadFile(path);
+  } catch (const YAML::Exception& error) {
+    throw std::runtime_error("config: cannot read " + path + ": " + error.what());
+  }
   Config config;
+  const auto mode = load_setting<std::string>(file, "mode");
+  require(mode == "sim" || mode == "hw", "mode must be sim or hw");
+  config.hardware = mode == "hw";
+  config.network_interface = load_setting<std::string>(file, "network_interface");
+  require(!config.hardware || !config.network_interface.empty(), "mode hw needs a network_interface");
+
   config.control_frequency_hz = load_setting<double>(file, "control_frequency_hz");
   require(config.control_frequency_hz == 100, "control_frequency_hz must be 100, the rate of the policy");
 
@@ -73,9 +80,8 @@ inline Config load_config(const std::string& path) {
     require(config.joint_stiffness[i] > 0 && config.joint_damping[i] > 0, "joint_stiffness and joint_damping must be > 0");
   }
 
-  const auto folder = std::filesystem::path(path).parent_path();
-  config.policy_path = (folder / load_setting<std::string>(file, "policy_path")).string();
-  config.training_export_path = (folder / load_setting<std::string>(file, "training_export_path")).string();
+  const std::filesystem::path policy = load_setting<std::string>(file, "policy_path");
+  config.policy_path = (std::filesystem::path(path).parent_path() / policy).string();
 
   std::array<bool, kJoints> used{};
   const auto load_order = [&](const std::string& key, std::size_t size) {
@@ -100,12 +106,13 @@ inline Config load_config(const std::string& path) {
   config.gait_phase_period_s = load_setting<double>(file, "gait_phase_period_s");
   require(config.gait_phase_period_s > 0 && config.gait_phase_period_s <= 100, "gait_phase_period_s must be > 0 and <= 100");
   load_array(config.vx_range, file, "vx_range");
-  load_array(config.vy_range, file, "vy_range");
   load_array(config.wz_range, file, "wz_range");
-  for (const auto& range : {config.vx_range, config.vy_range, config.wz_range}) {
-    require(range[0] <= range[1], "a velocity range is reversed");
+  for (const auto& range : {config.vx_range, config.wz_range}) {
+    require(range[0] <= 0 && range[1] >= 0, "a velocity range does not contain 0");
   }
   return config;
 }
 
 }  // namespace g1
+
+#endif  // G1_CONFIG_HPP

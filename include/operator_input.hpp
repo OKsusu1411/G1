@@ -1,10 +1,12 @@
 // What the operator wants: single keys on the terminal. (The stop chord of the wireless remote is read in io.cpp.)
-#pragma once
+#ifndef G1_OPERATOR_INPUT_HPP
+#define G1_OPERATOR_INPUT_HPP
 
 #include <termios.h>
 
 #include <array>
 #include <atomic>
+#include <istream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -19,10 +21,12 @@ struct Requests {
   bool stop = false, exit = false;                 // always win over activations
 };
 
+// Hardware mode starts only after a person has typed HARDWARE at a terminal.
+bool operator_confirms_hardware(std::istream& input, bool input_is_terminal);
+
 class OperatorInput {
  public:
-  // `velocity` is the start command "vx,vy,wz"; throws if it is malformed or outside the range of the training.
-  OperatorInput(const Config& config, const std::string& velocity);
+  explicit OperatorInput(const Config& config) : vx_range_(config.vx_range), wz_range_(config.wz_range) {}
   ~OperatorInput() { stop_keyboard(); }
 
   // Reads keys from stdin in its own thread. A terminal is switched to single keys without echo, and back by
@@ -53,7 +57,7 @@ class OperatorInput {
 
   mutable std::mutex mutex_;  // protects the next four
   Requests activations_;
-  double vx_ = 0, vy_ = 0, wz_ = 0;  // vy has no key
+  double vx_ = 0, wz_ = 0;  // start with zero velocity; vy is always 0
   std::string message_;
 
   const std::array<double, 2> vx_range_, wz_range_;
@@ -64,3 +68,5 @@ class OperatorInput {
 };
 
 }  // namespace g1
+
+#endif  // G1_OPERATOR_INPUT_HPP

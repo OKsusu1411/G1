@@ -3,14 +3,14 @@
 //   OnnxRunner           observation -> raw action (ONNX Runtime, CPU)
 //   action_to_target     raw action -> joint position target
 //   Policy               the three above, called once per control cycle in RL
-#pragma once
+#ifndef G1_POLICY_HPP
+#define G1_POLICY_HPP
 
 #include <onnxruntime_cxx_api.h>
 
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <string>
 #include <vector>
 
 #include "config.hpp"
@@ -56,21 +56,14 @@ class ObservationBuilder {
   std::vector<float> observation_;
 };
 
-// Compares the configuration with the export of the training environment that belongs to the policy
-// (training_export_path): gains, default pose, joint order, scales, rates, observation sizes, machine type.
-// One text per difference; hardware mode starts only if there is none. Throws if the export is incomplete or of another robot.
-std::vector<std::string> differences_from_training(const Config& config, const YAML::Node& training);
-
-// One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor throws if the file does not have the
-// SHA-256 written in the training export, or has other tensor names, types or sizes.
+// One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor throws if the file cannot
+// be loaded or has other tensor names, types or sizes.
 class OnnxRunner {
  public:
-  OnnxRunner(const Config& config, const YAML::Node& training);
+  explicit OnnxRunner(const Config& config);
   Action run(const std::vector<float>& observation);
-  const std::string& file_hash() const { return file_hash_; }
 
  private:
-  std::string file_hash_;
   std::int64_t observation_size_;
   Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "g1_policy"};
   Ort::Session session_{nullptr};
@@ -83,7 +76,6 @@ JointArray action_to_target(const Config& config, const Action& action);
 struct PolicyOutput {
   Action action{};        // raw, policy order
   JointArray q_target{};  // [rad], joint order
-  std::int64_t observation_ns = 0, inference_ns = 0;  // time used
 };
 
 class Policy {
@@ -105,3 +97,5 @@ class Policy {
 };
 
 }  // namespace g1
+
+#endif  // G1_POLICY_HPP

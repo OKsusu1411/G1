@@ -8,7 +8,6 @@
 | 프로그램 | 역할 |
 |---|---|
 | `g1_ctrl` | 제어기. 모터 명령을 보내는 유일한 프로그램 |
-| `g1_logger` | 로봇 메시지를 원본 그대로 CSV로 기록 (읽기 전용) |
 | `g1_diagnostics` | 로봇 상태 점검 보고 (읽기 전용) |
 
 ## 동작 방식
@@ -49,10 +48,10 @@ ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 
 ## 시뮬레이션에서 실행
 
-AISL-MuJoCo에서 `build/g1_sim --band on`을 실행한 뒤, 다른 터미널에서 실행합니다. 시뮬레이션은 항상 DDS 도메인 1과 `lo`를 사용합니다.
+AISL-MuJoCo에서 `build/g1_sim --band on`을 실행한 뒤, 다른 터미널에서 실행합니다. 명령행 인자는 없습니다. 모든 설정은 `config/g1_23dof.yaml`에 있고, 기본값은 `mode: sim`(DDS 도메인 1, `lo` 고정)입니다.
 
 ```bash
-build/g1_ctrl --mode sim --log run.csv
+./build/g1_ctrl
 ```
 
 | 키 | 기능 | 키 | 기능 |
@@ -61,11 +60,11 @@ build/g1_ctrl --mode sim --log run.csv
 | `f` | FixStand | `q`, Ctrl-C | 2초 감쇠 후 종료 |
 | `r` | RL | `w`/`s`, `j`/`l` | 전진 속도, 회전 속도 ±0.1 |
 
-무선 조종기에서는 **L2 + B**(정지)만 사용합니다.
+항상 Idle에서 속도 명령 0으로 시작합니다. 무선 조종기에서는 **L2 + B**(정지)만 사용합니다.
 
 ## 로봇에서 실행
 
-사람만 실행합니다. 확인 항목과 순서는 [docs/hardware.md](docs/hardware.md)를 따릅니다. 먼저 읽기 전용 점검을 합니다.
+사람만 실행합니다. `mode: hw`와 `network_interface`를 설정하고 실행하면 확인 입력을 받은 뒤에 시작합니다. 확인 항목과 순서는 [docs/hardware.md](docs/hardware.md)를 따릅니다. 먼저 읽기 전용 점검을 합니다.
 
 ```bash
 build/g1_diagnostics <인터페이스>
@@ -74,19 +73,18 @@ build/g1_diagnostics <인터페이스>
 ## 구성
 
 ```
-config/       로봇·정책 설정(g1_23dof.yaml)과 정책의 학습 내보내기(training/)
+config/       로봇·정책 설정(g1_23dof.yaml). training/은 시험에서만 쓰는 학습 값
 include/ src/ 제어기
   types          공통 자료형, 관절과 모터 슬롯의 대응
   config         설정 구조체와 YAML 읽기 (시작할 때 한 번)
   io             DDS 수신, 메시지 검사
   command_publisher  명령 전송, 다른 프로그램의 명령 감지
   joint_command  Passive, FixStand, RL 명령 생성
-  policy         학습 값과의 비교, 관측, ONNX 추론, 관절 목표
+  policy         관측, ONNX 추론, 관절 목표
   fsm            상태기계와 모든 안전 판단
   authority      로봇 자체 제어기의 상태 조회
   controller     100 Hz 제어 루프
-  controller_log 출력, CSV, 시간 통계 (별도 스레드)
-  operator_input, options   키 입력, 명령행
-tools/        g1_logger, g1_diagnostics, Jetson 환경 점검 스크립트
+  operator_input 키 입력, 로봇 모드 확인 입력
+tools/        g1_diagnostics, Jetson 환경 점검 스크립트
 tests/        시험
 ```

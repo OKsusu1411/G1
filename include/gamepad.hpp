@@ -2,7 +2,8 @@
 // Layout from unitree_sdk2 example/g1/low_level/gamepad.hpp (BSD-3-Clause, (c) Unitree Robotics), see THIRD_PARTY.md:
 //   bytes 0-1 header, 2-3 buttons (one bit each, little endian), then five little-endian floats: lx, rx, ry, l2, ly.
 // The Unitree phone app does not use this packet: its sticks and buttons do not appear here.
-#pragma once
+#ifndef G1_GAMEPAD_HPP
+#define G1_GAMEPAD_HPP
 
 #include <array>
 #include <cstdint>
@@ -40,3 +41,5 @@ inline Gamepad decode_gamepad(const std::array<std::uint8_t, 40>& packet) {
 inline bool is_stop_chord(const Gamepad& pad) { return pad.pressed(Button::L2) && pad.pressed(Button::B); }
 
 }  // namespace g1
+
+#endif  // G1_GAMEPAD_HPP

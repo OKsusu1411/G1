@@ -6,7 +6,6 @@
 // Listens for SECONDS (default 5) and prints one report. Exit code 0 = no line says PROBLEM.
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>

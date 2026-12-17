@@ -61,23 +61,21 @@ add_library(g1_base STATIC src/io.cpp src/authority.cpp)  # receives only
 target_include_directories(g1_base PUBLIC include)
 target_link_libraries(g1_base PUBLIC unitree_sdk)
 
-add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/controller_log.cpp src/fsm.cpp
-  src/joint_command.cpp src/operator_input.cpp src/options.cpp src/policy.cpp src/sha256.cpp)
+add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/fsm.cpp
+  src/joint_command.cpp src/operator_input.cpp src/policy.cpp)
 target_link_libraries(g1_control PUBLIC g1_base onnxruntime ${YAML_CPP})
 
 add_executable(g1_ctrl src/main.cpp)
 target_link_libraries(g1_ctrl PRIVATE g1_control)
 
-# The read-only tools do not link g1_control: they contain no code that could command a motor.
-add_executable(g1_logger tools/logger.cpp)
-target_link_libraries(g1_logger PRIVATE g1_base)
+# Read-only: not linked with g1_control, so it contains no code that could command a motor.
 add_executable(g1_diagnostics tools/diagnostics.cpp)
 target_link_libraries(g1_diagnostics PRIVATE g1_base)
 
-foreach(target g1_base g1_control g1_ctrl g1_logger g1_diagnostics)
+foreach(target g1_base g1_control g1_ctrl g1_diagnostics)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 endforeach()
-target_compile_definitions(g1_ctrl PRIVATE G1_DEFAULT_CONFIG="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")
+target_compile_definitions(g1_ctrl PRIVATE G1_CONFIG_FILE="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")
 
 # ----------------------------------------------------------------------------------------------------------- Tests
 option(G1_BUILD_TESTS "Build the tests (no test needs or uses a robot)" ON)

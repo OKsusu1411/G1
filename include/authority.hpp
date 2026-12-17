@@ -1,7 +1,8 @@
 // Is the robot's own motion controller switched off? Hardware mode only.
 // The motion service is asked every 0.5 s in a separate thread, because the question blocks. Only the read-only
 // CheckMode is used: this program never releases or selects a motion mode. The operator does that.
-#pragma once
+#ifndef G1_AUTHORITY_HPP
+#define G1_AUTHORITY_HPP
 
 #include <atomic>
 #include <cstdint>
@@ -35,3 +36,5 @@ class MotionServiceMonitor {
 };
 
 }  // namespace g1
+
+#endif  // G1_AUTHORITY_HPP

@@ -1,5 +1,6 @@
 // Reader for tests/data/o2_samples.bin: 300 steps recorded from the training environment (not published).
-#pragma once
+#ifndef G1_TRAINING_SAMPLES_HPP
+#define G1_TRAINING_SAMPLES_HPP
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -46,3 +47,5 @@ struct TrainingSamples {
     return s;
   }
 };
+
+#endif  // G1_TRAINING_SAMPLES_HPP

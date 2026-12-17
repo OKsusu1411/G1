@@ -1,10 +1,9 @@
-// The configuration file: correct as it is, mistakes refused, and equal to the export of the training.
+// The configuration file: equal to the export of the training, and mistakes in it are refused.
 #include <algorithm>
 #include <string>
 
 #include "check.hpp"
 #include "config.hpp"
-#include "policy.hpp"
 
 namespace {
 
@@ -22,16 +21,6 @@ Config with(const std::string& from, const std::string& to) {
   return g1::load_config(path);
 }
 
-// The export of the training with one text replaced.
-YAML::Node export_with(const std::string& from, const std::string& to) {
-  return YAML::Load(replaced(read_file(SOURCE_DIR "/config/training/agent_92000_mode10.json"), from, to));
-}
-
-bool reported(const Config& config, const YAML::Node& training, const std::string& what) {
-  const auto found = g1::differences_from_training(config, training);
-  return std::any_of(found.begin(), found.end(), [&](const auto& text) { return text.find(what) != std::string::npos; });
-}
-
 }  // namespace
 
 int main() {
@@ -41,20 +30,60 @@ int main() {
   CHECK(config.arm_joint_order.front() == 12);  // waist yaw comes first in the arm agent
   CHECK(config.leg_joint_order[0] == 0 && config.leg_joint_order[1] == 6);  // left, right alternate
 
-  // Every value equals the export of the training.
-  const YAML::Node training = g1::load_yaml(config.training_export_path);
-  for (const auto& difference : g1::differences_from_training(config, training)) {
-    std::printf("difference: %s\n", difference.c_str());
-    CHECK(false);
+  // ---- Every value is that of the training. The controller does not check this.
+  const YAML::Node training = YAML::LoadFile(TRAINING_EXPORT);  // JSON is valid YAML
+  const auto names = [](const std::vector<int>& joints) {
+    std::vector<std::string> list;
+    for (int joint : joints) list.push_back(g1::kJointNames[joint]);
+    return list;
+  };
+  const auto list = [](const YAML::Node& node) { return node.as<std::vector<std::string>>(); };
+  const auto range = [](const YAML::Node& node) { return node.as<std::vector<double>>(); };
+  CHECK(1 / config.control_frequency_hz == training["timing"]["step_dt"].as<double>());
+  CHECK(names(config.arm_joint_order) == list(training["joints"]["arm_names"]));
+  CHECK(names(config.leg_joint_order) == list(training["joints"]["leg_names"]));
+
+  const YAML::Node actuator = training["actuator"];  // arrays in the joint order of the training environment
+  const auto order = list(training["joints"]["articulation_names"]);
+  CHECK(order.size() == g1::kJointNames.size());
+  for (int i = 0; i < g1::kJoints; ++i) {
+    const std::string joint = g1::kJointNames[i];
+    const auto k = static_cast<std::size_t>(std::find(order.begin(), order.end(), joint) - order.begin());
+    const auto limits = range(actuator["pos_limits"][k]);
+    const bool same = config.default_joint_pos[i] == actuator["default_joint_pos"][k].as<float>() &&
+                      config.joint_stiffness[i] == actuator["stiffness"][k].as<float>() &&
+                      config.joint_damping[i] == actuator["damping"][k].as<float>();
+    if (!same) std::printf("%s differs from the training\n", joint.c_str());
+    CHECK(same);
+    CHECK(limits.size() == 2 && config.default_joint_pos[i] >= limits[0] && config.default_joint_pos[i] <= limits[1]);
+    // Machine type 10. The policies for type 4 have the weaker hip pitch gear with 88 N m.
+    if (joint.find("hip_pitch") != std::string::npos) CHECK(actuator["effort_limit"][k].as<double>() == 139);
   }
 
-  // Mistakes in the file.
+  const YAML::Node policy = training["policy_cfg"];
+  CHECK(config.history_length == policy["history_length"].as<int>());
+  CHECK(policy["observation_space"]["arm"].as<int>() == 264 && policy["observation_space"]["leg"].as<int>() == 282);
+  CHECK(config.action_scale == policy["action_scale_factor"]["arm"].as<double>());
+  CHECK(config.action_scale == policy["action_scale_factor"]["leg"].as<double>());
+  CHECK(config.gait_phase_period_s == 2 * policy["time_period"].as<double>());
+  CHECK((std::vector<double>{config.vx_range[0], config.vx_range[1]}) == range(policy["command_ranges"]["lin_vel_x"]));
+  CHECK((std::vector<double>{0, 0}) == range(policy["command_ranges"]["lin_vel_y"]));  // the controller always sends 0
+  CHECK((std::vector<double>{config.wz_range[0], config.wz_range[1]}) == range(policy["command_ranges"]["ang_vel_z"]));
+
+  // ---- Simulation is the default, and hardware mode is never chosen by accident
+  CHECK(!config.hardware);
+  for (const std::string wrong : {"", "HW", "hardware", "true", "[hw]"}) {
+    CHECK_REFUSED(with("\nmode: sim ", "\nmode: " + wrong + " "), "mode");
+  }
+  CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw "), "needs a network_interface");
+
+  // ---- Mistakes in the file
   CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "cannot read");
-  CHECK_REFUSED(with("vy_range: [0.0, 0.0]", "vy_range: [0.0, 0.0"), "cannot read");
+  CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.0, 1.5"), "cannot read");
   CHECK_REFUSED(with("control_frequency_hz: 100", "control_frequency_hz: 50"), "control_frequency_hz");
-  for (const std::string key : {"control_frequency_hz", "default_joint_pos", "joint_stiffness", "joint_damping", "policy_path",
-                          "training_export_path", "arm_joint_order", "leg_joint_order", "history_length", "action_scale",
-                          "gait_phase_period_s", "vx_range", "vy_range", "wz_range"}) {
+  for (const std::string key : {"mode", "control_frequency_hz", "default_joint_pos", "joint_stiffness", "joint_damping", "policy_path",
+                          "network_interface", "arm_joint_order", "leg_joint_order", "history_length", "action_scale",
+                          "gait_phase_period_s", "vx_range", "wz_range"}) {
     CHECK_REFUSED(with("\n" + key + ":", "\nx_" + key + ":"), key + " is missing");
   }
   CHECK_REFUSED(with("history_length: 5", "history_length: 5.5"), "history_length is missing or has the wrong type");
@@ -68,63 +97,11 @@ int main() {
   CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, .nan, 0.0, 1.309, 0.0,"), "default_joint_pos is not finite");
   CHECK_REFUSED(with("99.09843, 99.09843, 40.179237,", "99.09843, -99.09843, 40.179237,"), "must be > 0");
   CHECK_REFUSED(with("6.3088017, 6.3088017, 2.5578897,", "6.3088017, 0.0, 2.5578897,"), "must be > 0");
-  CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0, -1.0]"), "reversed");
+  CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0, -1.0]"), "does not contain 0");
+  CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.5, 1.5]"), "does not contain 0");
   CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0]"), "wz_range must have 2");
   CHECK_REFUSED(with("  - waist_yaw_joint\n", ""), "must have 11 joints");
   CHECK_REFUSED(with("  - waist_yaw_joint", "  - left_elbow_joint"), "listed twice");
   CHECK_REFUSED(with("  - waist_yaw_joint", "  - waist_roll_joint"), "unknown joint");
-
-  // Valid files that do not belong to this policy.
-  Config odd = with("99.09843, 99.09843, 40.179237,", "40.179237, 99.09843, 40.179237,");  // gains of machine type 4
-  CHECK(reported(odd, training, "joint_stiffness of left_hip_pitch_joint") && reported(odd, training, "joint_stiffness of right_hip_pitch_joint"));
-  odd = config;
-  odd.joint_damping[22] = std::nextafter(odd.joint_damping[22], 1.0F);
-  CHECK(reported(odd, training, "joint_damping of right_wrist_roll_joint"));
-  odd = config;
-  std::swap(odd.default_joint_pos[14], odd.default_joint_pos[19]);  // left and right exchanged
-  CHECK(reported(odd, training, "default_joint_pos of left_shoulder_roll_joint"));
-  odd = config;
-  std::swap(odd.leg_joint_order[0], odd.leg_joint_order[1]);
-  CHECK(reported(odd, training, "leg_joint_order"));
-  odd = config;
-  odd.history_length = 4;
-  CHECK(reported(odd, training, "history_length"));
-  odd = config;
-  odd.action_scale = 0.25;
-  CHECK(reported(odd, training, "action_scale"));
-  odd = config;
-  odd.gait_phase_period_s = 0.5;
-  CHECK(reported(odd, training, "gait_phase_period_s"));
-  odd = config;
-  odd.vx_range[1] = 2;
-  CHECK(reported(odd, training, "vx_range"));
-
-  // Exports that are incomplete or of another policy.
-  CHECK_REFUSED(g1::load_yaml("/nonexistent.json"), "cannot read");
-  CHECK_REFUSED(g1::differences_from_training(config, export_with("\"stiffness\"", "\"x\"")), "cannot be used");
-  CHECK(reported(config, export_with("139.0", "88.0"), "machine type"));
-  CHECK(reported(config, export_with("\"arm\": 264", "\"arm\": 282"), "observation size, arm"));
-  CHECK(reported(config, export_with("\"leg\": 282", "\"leg\": 264"), "observation size, leg"));
-  YAML::Node changed = g1::load_yaml(config.training_export_path);
-  changed["joints"]["articulation_names"][22] = "another_joint";
-  CHECK_REFUSED(g1::differences_from_training(config, changed), "not those of this robot");
-  changed = g1::load_yaml(config.training_export_path);
-  changed["joints"]["articulation_names"].push_back("another_joint");
-  CHECK_REFUSED(g1::differences_from_training(config, changed), "not those of this robot");
-  changed = g1::load_yaml(config.training_export_path);
-  changed["joints"]["articulation_names"] = std::vector<std::string>{};
-  changed.remove("actuator");
-  CHECK_REFUSED(g1::differences_from_training(config, changed), "not those of this robot");
-  odd = config;
-  odd.default_joint_pos[0] = -3;  // the same in both, but the joint cannot go there
-  changed = g1::load_yaml(config.training_export_path);
-  changed["actuator"]["default_joint_pos"][0] = -3;
-  CHECK(g1::differences_from_training(odd, changed).size() == 1 && reported(odd, changed, "outside the position limits"));
-  changed["actuator"]["pos_limits"][0] = YAML::Load("[-.inf, .inf]");
-  CHECK(reported(odd, changed, "outside the position limits"));
-  changed["actuator"]["pos_limits"][0] = YAML::Load("[-3, 3, .inf]");
-  CHECK_REFUSED(g1::differences_from_training(odd, changed), "2 entries");
-  changed["actuator"]["pos_limits"][0] = YAML::Load("{0: -3, 1: 3}");
-  CHECK_REFUSED(g1::differences_from_training(odd, changed), "cannot be used");
   return test_result("test_config");
 }

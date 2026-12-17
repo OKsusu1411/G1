@@ -142,13 +142,11 @@ Reject decode(const LowStateMsg& message, RobotState& state) {
     const auto& motor = message.motor_state()[static_cast<std::size_t>(kJointSlots[i])];
     state.q[i] = motor.q();
     state.dq[i] = motor.dq();
-    state.tau_est[i] = motor.tau_est();
     state.motor_error[i] = motor.motorstate();
     state.winding_temp[i] = motor.temperature()[1];
   }
   state.quaternion = imu.quaternion();
   state.gyro = imu.gyroscope();
-  state.acc = imu.accelerometer();
   state.remote = message.wireless_remote();
   return Reject::None;
 }
@@ -158,7 +156,7 @@ void StateReader::start() {
   torso_subscriber_.InitChannel([this](const void* message) {
     const auto& imu = *static_cast<const ImuMsg*>(message);
     const std::lock_guard<std::mutex> lock(mutex_);
-    latest_.torso = {now_ns(), imu.quaternion(), imu.gyroscope(), imu.accelerometer()};
+    latest_.torso = {now_ns(), imu.quaternion()};
   });
 }
 

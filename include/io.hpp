@@ -1,6 +1,7 @@
 // Receiving side of the robot interface: DDS network, LowState, torso IMU. This file cannot send anything to a motor;
-// the read-only programs (tools/) use it without command_publisher.hpp.
-#pragma once
+// the read-only g1_diagnostics uses it without command_publisher.hpp.
+#ifndef G1_IO_HPP
+#define G1_IO_HPP
 
 #include <array>
 #include <cstdint>
@@ -48,7 +49,6 @@ Reject decode(const LowStateMsg& message, RobotState& state);
 struct TorsoImu {
   std::int64_t received_ns = 0;  // 0 = never
   std::array<float, 4> quaternion{};
-  std::array<float, 3> gyro{}, acc{};
 };
 
 struct MessageCounters {  // since the start
@@ -61,7 +61,7 @@ struct MessageCounters {  // since the start
 struct StateSnapshot {
   RobotState state;              // newest valid LowState
   std::int64_t received_ns = 0;  // when it arrived; 0 = none yet
-  TorsoImu torso;                // newest torso IMU message, logged only
+  TorsoImu torso;                // newest torso IMU message, not used for control
   MessageCounters counters;
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
   // are over before it looks.
@@ -92,3 +92,5 @@ class StateReader {
 };
 
 }  // namespace g1
+
+#endif  // G1_IO_HPP

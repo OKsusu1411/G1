@@ -14,11 +14,17 @@ namespace {
 constexpr std::int64_t kMs = 1'000'000;
 const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
 
+Config with_mode(bool hardware) {
+  Config changed = config;
+  changed.hardware = hardware;
+  return changed;
+}
+
 // Drives a state machine with healthy inputs, 10 ms per cycle. `change` modifies the inputs of one read.
 struct Bench {
   using Change = std::function<void(FsmInput&)>;
 
-  explicit Bench(bool hw = false, bool direct = false) : fsm(config, hw, direct), hardware(hw) {}
+  explicit Bench(bool hw = false) : fsm(with_mode(hw)), hardware(hw) {}
 
   FsmInput healthy() const {
     FsmInput input;
@@ -50,10 +56,13 @@ struct Bench {
     to_passive();
     cycle([](auto& i) { i.requests.fixstand = true; });
   }
-  void to_rl() {
+  void request_rl(std::int64_t work = kMs) {  // the cycle of the entry is the last one
     to_fixstand();
     for (int k = 0; k < 300; ++k) cycle();
-    cycle([](auto& i) { i.requests.rl = true; });
+    cycle([](auto& i) { i.requests.rl = true; }, {}, work);
+  }
+  void to_rl() {
+    request_rl();
     CHECK(fsm.mode() == Mode::RL);
     fsm.command_sent();
     cycle();
@@ -130,7 +139,7 @@ int main() {
     bench.cycle([](auto& i) { i.requests.rl = true; });  // 2.99 s
     CHECK(bench.fsm.mode() == Mode::FixStand && bench.saw("FixStand not finished"));
     bench.cycle([](auto& i) { i.requests.rl = true; });  // 3.00 s
-    CHECK(bench.fsm.mode() == Mode::RL && bench.fsm.entered_rl() && bench.fsm.rl_entries() == 1);
+    CHECK(bench.fsm.mode() == Mode::RL && bench.fsm.entered_rl());
     JointArray target{};
     target[5] = 7;  // far outside the joint range: passed on unchanged
     CHECK(bench.fsm.command(bench.now, target).q[5] == 7 && bench.fsm.command(bench.now, target).kp[5] == config.joint_stiffness[5]);
@@ -197,16 +206,15 @@ int main() {
     CHECK(bench.saw("stale policy target") == (age_ms == 31));
   }
   for (int work_ms : {19, 21}) {
-    Bench bench(false, true);
-    bench.cycle([](auto& i) { i.requests.arm = true; }, {}, work_ms * kMs);
+    Bench bench;
+    bench.request_rl(work_ms * kMs);
     CHECK((bench.fsm.mode() == Mode::RL) == (work_ms == 19));
     CHECK(bench.saw("first policy target too late") == (work_ms == 21));
-    CHECK(work_ms == 19 || (!bench.saw("IDLE ->") && bench.fsm.rl_entries() == 0));
-    CHECK(work_ms == 19 || bench.fsm.mode() == Mode::Idle);  // nothing had been sent yet
+    CHECK(work_ms == 19 || bench.fsm.mode() == Mode::Passive);
   }
   for (bool first_write_fails : {false, true}) {  // the limit of 20 ms holds until a command has really left
-    Bench bench(false, true);
-    bench.cycle([](auto& i) { i.requests.arm = true; });
+    Bench bench;
+    bench.request_rl();
     if (!first_write_fails) bench.fsm.command_sent();
     bench.cycle();
     CHECK(bench.fsm.mode() == Mode::RL);
@@ -325,16 +333,6 @@ int main() {
     Bench bench;
     bench.cycle([](auto& i) { i.requests.arm = true; }, [](auto& i) { i.requests.exit = true; i.last_foreign_ns = i.now_ns; });
     CHECK(bench.fsm.finished() && bench.fsm.mode() == Mode::Idle);
-  }
-
-  // ---- Arming directly into RL: simulation only
-  CHECK_REFUSED(Fsm(config, true, true), "simulation only");
-  {
-    Bench bench(false, true);
-    bench.cycle([](auto& i) { i.requests.arm = true; tip_over(i, 1.01); });
-    CHECK(bench.fsm.mode() == Mode::Idle);
-    bench.to_passive();
-    CHECK(bench.fsm.mode() == Mode::RL && bench.saw("IDLE -> RL: armed (entry rl)"));
   }
   return test_result("test_fsm");
 }

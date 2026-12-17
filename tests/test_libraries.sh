@@ -8,7 +8,7 @@ for name in libddsc.so.0 libddscxx.so.0 libonnxruntime.so.1; do
   echo 'int foreign_library;' | cc -shared -fPIC -x c - -o "$foreign/$name" -Wl,-soname,$name || exit 1
 done
 status=0
-for program in g1_ctrl g1_logger g1_diagnostics; do
+for program in g1_ctrl g1_diagnostics; do
   loaded=$(LD_LIBRARY_PATH=$foreign ldd "$build/$program")
   echo "$program:"; grep -E 'libdds|libonnx' <<<"$loaded"
   grep -q "$foreign" <<<"$loaded" && { echo "FAIL: $program loads a foreign library"; status=1; }

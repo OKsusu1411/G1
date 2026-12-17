@@ -82,7 +82,6 @@ SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t f
     const std::lock_guard<std::mutex> lock(mutex_);
     if (last_foreign_ns_ != foreign_seen_ns) return SendResult::ForeignCommand;
     if (!still_valid()) return SendResult::NotValid;
-    last_write_ns_ = now_ns();
     // Before the write, because the message can come back before Write returns. It stays also if Write reports a
     // failure: nobody knows whether the message has left.
     sent_[sent_count_++ % kRemembered] = message.crc();

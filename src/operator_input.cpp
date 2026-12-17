@@ -4,10 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
-#include <sstream>
-#include <stdexcept>
 #include <utility>
 
 namespace g1 {
@@ -15,30 +12,10 @@ namespace {
 constexpr double kVelocityStep = 0.1;  // m/s or rad/s per key
 }
 
-OperatorInput::OperatorInput(const Config& config, const std::string& velocity)
-    : vx_range_(config.vx_range), wz_range_(config.wz_range) {
-  std::stringstream fields(velocity);
-  std::array<double, 3> value{};
-  std::size_t count = 0;
-  for (std::string field; std::getline(fields, field, ','); ++count) {
-    std::size_t used = 0;
-    try {
-      if (count < 3) value[count] = std::stod(field, &used);
-    } catch (const std::exception&) {
-      used = 0;
-    }
-    if (count >= 3 || used == 0 || used != field.size() || !std::isfinite(value[count])) {
-      throw std::runtime_error("velocity command must be three numbers VX,VY,WZ, got '" + velocity + "'");
-    }
-  }
-  if (count != 3) throw std::runtime_error("velocity command must be three numbers VX,VY,WZ, got '" + velocity + "'");
-  const auto inside = [](double v, const std::array<double, 2>& range) { return v >= range[0] && v <= range[1]; };
-  if (!inside(value[0], config.vx_range) || !inside(value[1], config.vy_range) || !inside(value[2], config.wz_range)) {
-    throw std::runtime_error("velocity command '" + velocity + "' is outside the training range");
-  }
-  vx_ = value[0];
-  vy_ = value[1];
-  wz_ = value[2];
+bool operator_confirms_hardware(std::istream& input, bool input_is_terminal) {
+  if (!input_is_terminal) return false;
+  std::string line;
+  return std::getline(input, line) && line == "HARDWARE";
 }
 
 const char* OperatorInput::help() {
@@ -63,7 +40,7 @@ bool OperatorInput::handle_key(char key) {
   vx_ = std::clamp(vx_, vx_range_[0], vx_range_[1]);
   wz_ = std::clamp(wz_, wz_range_[0], wz_range_[1]);
   char text[64];
-  std::snprintf(text, sizeof text, "command vx %.2f vy %.2f wz %.2f", vx_, vy_, wz_);
+  std::snprintf(text, sizeof text, "command vx %.2f wz %.2f", vx_, wz_);
   message_ = text;
   return true;
 }
@@ -87,7 +64,7 @@ Requests OperatorInput::take_stop(bool remote_stop) {
 
 VelocityCommand OperatorInput::velocity() const {
   const std::lock_guard<std::mutex> lock(mutex_);
-  return {static_cast<float>(vx_), static_cast<float>(vy_), static_cast<float>(wz_)};
+  return {static_cast<float>(vx_), 0, static_cast<float>(wz_)};
 }
 
 std::string OperatorInput::take_message() {

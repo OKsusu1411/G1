@@ -1,10 +1,11 @@
 // The whole control loop against a fake robot, over real DDS on domain 1 / lo. One scenario per start:
-//   test_loopback normal|policy_faults|state_faults|foreign_command|stop_during_inference|direct_rl
+//   test_loopback normal|policy_faults|state_faults|foreign_command|stop_during_inference|blocked_terminal|blocked_pipe
 // The fake robot sends LowState at 500 Hz and records every LowCmd. The inference is a function of the test.
+#include <fcntl.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -43,12 +44,13 @@ struct World {
   unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
   Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
-  OperatorInput input{config, "0,0,0"};
+  OperatorInput input{config};
   Controller* controller = nullptr;
   std::thread robot, loop;
   std::atomic<bool> loop_ended{false};
 
-  explicit World(bool arm_into_rl) {
+  World() {
+    config.hardware = false;  // whatever the file says
     open_simulation_network();
     state.InitChannel();
     foreign.InitChannel();
@@ -67,9 +69,7 @@ struct World {
         std::this_thread::sleep_until(next += std::chrono::milliseconds(2));
       }
     });
-    ControllerOptions options;
-    options.arm_into_rl = arm_into_rl;
-    controller = new Controller(config, options, [this](const std::vector<float>& o) { return infer(o); }, input);
+    controller = new Controller(config, [this](const std::vector<float>& o) { return infer(o); }, input);
     controller->start();
     loop = std::thread([this] {
       controller->run();
@@ -272,26 +272,54 @@ void stop_during_inference(World& world) {
   world.exit();
 }
 
-void direct_rl(World& world) {
-  world.input.handle_key('a');
-  wait_ms(200);
-  for (const auto& command : world.since(0)) CHECK(command.policy());  // from the very first command
-  CHECK(world.count() > 15);
+// Nobody reads the output (a stalled SSH connection): the loop goes on, only its messages are lost.
+// Standard output is a full terminal or pipe from before the first message until the end.
+void blocked_output(World& world) {
+  world.to_rl();
+  const std::size_t start = world.count();
+  for (int i = 0; i < 5; ++i) {
+    world.input.handle_key('w');  // each prints a line
+    wait_ms(100);
+  }
+  CHECK_NEAR(world.count() - start, 50, 3);
+  world.input.handle_key(' ');
+  world.expect_damping();
   world.exit();
+}
+
+int block_output(bool terminal) {  // returns the original standard output
+  const int original = dup(STDOUT_FILENO);
+  int ends[2];
+  if (terminal) {
+    ends[0] = posix_openpt(O_RDWR | O_NOCTTY);
+    grantpt(ends[0]);
+    unlockpt(ends[0]);
+    ends[1] = open(ptsname(ends[0]), O_WRONLY | O_NOCTTY);
+  } else {
+    CHECK(pipe(ends) == 0);
+  }
+  const int filler = open(("/proc/self/fd/" + std::to_string(ends[1])).c_str(), O_WRONLY | O_NOCTTY | O_NONBLOCK);
+  const std::string text(100, 'x');
+  for (int lost = 0; lost < 3;) lost += write(filler, text.data(), text.size()) <= 0 ? 1 : 0;
+  dup2(ends[1], STDOUT_FILENO);
+  return original;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   const std::string name = argc == 2 ? argv[1] : "";
-  auto& world = *new World(name == "direct_rl");
+  const bool blocked = name == "blocked_terminal" || name == "blocked_pipe";
+  const int original_output = blocked ? block_output(name == "blocked_terminal") : STDOUT_FILENO;
+  auto& world = *new World;
   if (name == "normal") normal(world);
   else if (name == "policy_faults") policy_faults(world);
   else if (name == "state_faults") state_faults(world);
   else if (name == "foreign_command") foreign_command(world);
   else if (name == "stop_during_inference") stop_during_inference(world);
-  else if (name == "direct_rl") direct_rl(world);
+  else if (blocked) blocked_output(world);
   else CHECK(false);
+  dup2(original_output, STDOUT_FILENO);
   if (world.loop_ended) std::printf("%s", world.controller->report().c_str());
   std::printf("test_loopback %s: %d checks, %d failures\n", name.c_str(), g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);

@@ -1,5 +1,4 @@
 // Robot messages without a network: decoding, rejection, remembered events, encoding, own and foreign commands.
-#include <cmath>
 #include <cstring>
 #include <limits>
 #include <thread>
@@ -48,7 +47,6 @@ int main() {
   for (int i = 0; i < kJoints; ++i) {
     CHECK(state.q[i] == static_cast<float>(kJointSlots[i]));
     CHECK(state.dq[i] == static_cast<float>(100 + kJointSlots[i]));
-    CHECK(state.tau_est[i] == static_cast<float>(200 + kJointSlots[i]));
   }
 
   // ---- Rejection
@@ -158,17 +156,21 @@ int main() {
   const auto valid = [] { return true; };
   auto& publisher = *new CommandPublisher;  // never destroyed, see command_publisher.hpp
   publisher.start();
+  auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(kLowCmdTopic);
+  static std::atomic<int> written{0};
+  monitor.InitChannel([](const void*) { ++written; });
+  wait_ms(100);
   CHECK(publisher.publish(command, 0, valid) == SendResult::Sent);
-  const std::int64_t first_write = publisher.last_write_ns();
-  CHECK(first_write != 0);
   wait_ms(50);
+  CHECK(written == 1);
   publisher.receive(sent);
   CHECK(publisher.last_foreign_ns() == 0);
 
   JointCommand late = command;
   late.q[0] = 9;
   CHECK(publisher.publish(late, 0, [] { return false; }) == SendResult::NotValid);
-  CHECK(publisher.last_write_ns() == first_write);
+  wait_ms(50);
+  CHECK(written == 1);
   CHECK(publisher.publish(late, 0, valid) == SendResult::Sent);
   for (int i = 0; i < 12; ++i) {
     late.q[0] = static_cast<float>(20 + i);
@@ -179,9 +181,10 @@ int main() {
   publisher.receive(sent);  // the 14th newest message: too old to be ours
   const std::int64_t foreign = publisher.last_foreign_ns();
   CHECK(foreign != 0);
-  const std::int64_t last_write = publisher.last_write_ns();
+  const int before = written;
   CHECK(publisher.publish(command, 0, valid) == SendResult::ForeignCommand);  // decided before the foreign command came
-  CHECK(publisher.last_write_ns() == last_write);
+  wait_ms(50);
+  CHECK(written == before);
   CHECK(publisher.publish(command, foreign, valid) == SendResult::Sent);
 
   std::printf("test_io: %d checks, %d failures\n", g_checks, g_failures);

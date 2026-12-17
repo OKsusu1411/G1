@@ -10,7 +10,8 @@
 // FixStand  moves the joints to the default pose in 3 s. No balance: the robot must be supported.
 // RL        the trained policy.
 // Silent    sends nothing, for ever.
-#pragma once
+#ifndef G1_FSM_HPP
+#define G1_FSM_HPP
 
 #include <cstdint>
 #include <string>
@@ -39,8 +40,7 @@ struct FsmInput {
 
 class Fsm {
  public:
-  // `arm_into_rl`: the arm key starts RL directly. Simulation only.
-  Fsm(const Config& config, bool hardware, bool arm_into_rl);
+  explicit Fsm(const Config& config) : config_(config) {}
 
   // First decision of a cycle: faults, then the operator's requests.
   void update(const FsmInput& input);
@@ -58,7 +58,6 @@ class Fsm {
   bool finished() const { return finished_; }           // end the control loop
   bool lost_authority() const { return lost_authority_; }
   bool entered_rl() const { return entered_rl_; }       // RL began in this cycle: reset the policy
-  int rl_entries() const { return rl_entries_; }
   // The last recheck() is valid until this time. A command that is not sent by then needs another one.
   std::int64_t decision_expires_ns() const { return decision_expires_ns_; }
 
@@ -83,18 +82,15 @@ class Fsm {
   bool motion_service_released(const FsmInput& input) const;
   std::int64_t target_expires_ns() const;
   void go(Mode mode, const std::string& reason);
-  void enter_rl(std::int64_t now_ns, const std::string& reason);
   void refuse(const std::string& reason) { events_.push_back("refused: " + reason); }
 
   const Config config_;
-  const bool hardware_, arm_into_rl_;
 
   Mode mode_ = Mode::Idle;
   bool finished_ = false, exiting_ = false, lost_authority_ = false;
   bool armed_now_ = false;   // this cycle left Idle and has not been confirmed by recheck()
   bool entered_rl_ = false;  // this cycle entered RL
   bool first_command_pending_ = false;  // RL was entered, but none of its commands has been sent yet
-  int rl_entries_ = 0;
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
   std::int64_t foreign_at_arming_ns_ = 0, not_released_at_arming_ns_ = 0;
   std::int64_t decision_expires_ns_ = 0;
@@ -104,3 +100,5 @@ class Fsm {
 };
 
 }  // namespace g1
+
+#endif  // G1_FSM_HPP

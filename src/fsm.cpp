@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <stdexcept>
 #include <utility>
 
 namespace g1 {
@@ -40,11 +39,6 @@ const char* to_string(Mode mode) {
   return "?";
 }
 
-Fsm::Fsm(const Config& config, bool hardware, bool arm_into_rl)
-    : config_(config), hardware_(hardware), arm_into_rl_(arm_into_rl) {
-  if (hardware_ && arm_into_rl_) throw std::runtime_error("arming directly into RL is possible in simulation only");
-}
-
 // ------------------------------------------------------------------------------------------------- the two decisions
 
 void Fsm::update(const FsmInput& input) {
@@ -73,7 +67,6 @@ void Fsm::recheck(const FsmInput& input) {
   const Finding finding = first_fault(input);
   if (finding.fault != Fault::None && armed_now_) {  // nothing has been sent yet: as if arm had never been pressed
     mode_ = Mode::Idle;
-    rl_entries_ = 0;
     events_.clear();
     refuse("arm: " + finding.reason);
     finished_ = input.requests.exit;
@@ -84,7 +77,7 @@ void Fsm::recheck(const FsmInput& input) {
   // The first moment at which something that was just accepted is over its limit.
   decision_expires_ns_ = kNeverExpires;
   const auto until = [this](std::int64_t time_ns) { decision_expires_ns_ = std::min(decision_expires_ns_, time_ns); };
-  if (hardware_) until(input.authority.checked_ns + kAuthorityMaxAgeNs);
+  if (config_.hardware) until(input.authority.checked_ns + kAuthorityMaxAgeNs);
   if (exiting_) until(exit_start_ns_ + to_ns(kExitDampingS));
   if (finding.fault == Fault::None) until(input.robot.received_ns + kStateTimeoutNs);
   if (mode_ == Mode::RL) until(target_expires_ns());
@@ -164,7 +157,7 @@ std::string Fsm::state_problem(const FsmInput& input) const {
 }
 
 bool Fsm::motion_service_released(const FsmInput& input) const {
-  if (!hardware_) return true;
+  if (!config_.hardware) return true;
   return input.authority.released() && input.now_ns - input.authority.checked_ns <= kAuthorityMaxAgeNs;
 }
 
@@ -206,7 +199,10 @@ void Fsm::operator_requests(const FsmInput& input) {
         if (input.now_ns - mode_start_ns_ < to_ns(kFixStandDurationS)) {
           refuse("RL: FixStand not finished");
         } else {
-          enter_rl(input.now_ns, "user");
+          mode_start_ns_ = input.now_ns;
+          entered_rl_ = true;
+          first_command_pending_ = true;
+          go(Mode::RL, "user");
         }
       }
       break;
@@ -225,25 +221,10 @@ void Fsm::try_to_arm(const FsmInput& input) {
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
     return refuse("arm: another LowCmd publisher");
   }
-  if (arm_into_rl_ && tilt(input.robot.state.quaternion) > kMaxTiltRad) {
-    return refuse("arm: bad orientation");
-  }
   foreign_at_arming_ns_ = input.last_foreign_ns;
   not_released_at_arming_ns_ = input.authority.last_not_released_ns;
   armed_now_ = true;
-  if (arm_into_rl_) {
-    enter_rl(input.now_ns, "armed (entry rl)");
-  } else {
-    go(Mode::Passive, "armed");
-  }
-}
-
-void Fsm::enter_rl(std::int64_t now_ns, const std::string& reason) {
-  mode_start_ns_ = now_ns;
-  entered_rl_ = true;
-  first_command_pending_ = true;
-  ++rl_entries_;
-  go(Mode::RL, reason);
+  go(Mode::Passive, "armed");
 }
 
 void Fsm::go(Mode mode, const std::string& reason) {

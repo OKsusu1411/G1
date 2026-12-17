@@ -1,28 +1,14 @@
-// Command line, confirmation of hardware mode, keys. Everything in-process: no program is started here, and
+// Confirmation of hardware mode, keys. Everything in-process: no program is started here, and
 // hardware mode is never entered.
 #include <sstream>
 
 #include "check.hpp"
 #include "config.hpp"
 #include "operator_input.hpp"
-#include "options.hpp"
 
 using namespace g1;
 
 int main() {
-  const auto parse = [](const std::vector<std::string>& arguments) { return parse_options(arguments, "default.yaml"); };
-  const Options sim = parse({"--mode", "sim", "--entry", "rl", "--command", "1,0,0", "--log", "x.csv"});
-  CHECK(!sim.hardware && sim.arm_into_rl && sim.velocity == "1,0,0" && sim.log_file == "x.csv" && sim.config == "default.yaml");
-  CHECK_REFUSED(parse({}), "--mode sim or --mode hw is required");
-  CHECK_REFUSED(parse({"--mode", "real"}), "--mode sim or --mode hw is required");
-  CHECK_REFUSED(parse({"--mode"}), "missing value for --mode");
-  CHECK_REFUSED(parse({"--mode", "sim", "--log", ""}), "missing value for --log");
-  CHECK_REFUSED(parse({"--mode", "sim", "--entry", "walk"}), "--entry must be");
-  CHECK_REFUSED(parse({"--mode", "sim", "--force", "1"}), "unknown option --force");
-  CHECK_REFUSED(parse({"--mode", "sim", "--network", "eth0"}), "--network is not accepted");
-  CHECK_REFUSED(parse({"--mode", "hw"}), "requires --network");
-  CHECK_REFUSED(parse({"--mode", "hw", "--network", "eth0", "--entry", "rl"}), "simulation only");
-
   const auto confirms = [](const std::string& typed, bool terminal) {
     std::istringstream input(typed);
     return operator_confirms_hardware(input, terminal);
@@ -36,20 +22,24 @@ int main() {
   CHECK(!confirms("yes\n", true));
 
   const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
-  for (const char* wrong : {"", "1", "1,0", "1,0,0,0", "a,0,0", "1x,0,0", "nan,0,0", "1,,0"}) {
-    CHECK_REFUSED(OperatorInput(config, wrong), "three numbers");
-  }
-  for (const char* outside : {"1.6,0,0", "-0.1,0,0", "0,0.1,0", "0,0,1.1"}) {
-    CHECK_REFUSED(OperatorInput(config, outside), "outside the training range");
-  }
-
-  OperatorInput input(config, "1.45,0,-0.95");
+  OperatorInput input(config);
+  CHECK(input.velocity().vx == 0 && input.velocity().vy == 0 && input.velocity().wz == 0);
   CHECK(!input.handle_key('x') && input.take_message().empty());
   input.handle_key('w');
   input.handle_key('l');
+  CHECK_NEAR(input.velocity().vx, 0.1, 1e-6);
+  CHECK_NEAR(input.velocity().wz, -0.1, 1e-6);
+  for (int i = 0; i < 20; ++i) input.handle_key('w');
+  for (int i = 0; i < 20; ++i) input.handle_key('l');
   CHECK_NEAR(input.velocity().vx, 1.5, 1e-6);  // stays inside the training range
   CHECK_NEAR(input.velocity().wz, -1.0, 1e-6);
-  CHECK(input.take_message() == "command vx 1.50 vy 0.00 wz -1.00" && input.take_message().empty());
+  CHECK(input.velocity().vy == 0);
+  CHECK(input.take_message() == "command vx 1.50 wz -1.00" && input.take_message().empty());
+  for (int i = 0; i < 20; ++i) input.handle_key('s');
+  for (int i = 0; i < 30; ++i) input.handle_key('j');
+  CHECK_NEAR(input.velocity().vx, 0, 1e-6);
+  CHECK_NEAR(input.velocity().wz, 1.0, 1e-6);
+  input.take_message();
 
   // every request is delivered once
   for (char key : {'a', 'f', 'r'}) input.handle_key(key);

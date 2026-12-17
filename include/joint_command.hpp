@@ -1,7 +1,8 @@
 // Joint commands for the PD controller inside the motors (motor-side PD):
 //   tau_motor = kp * (q - q_measured) + kd * (dq - dq_measured) + tau
 // We send q, dq, kp, kd and tau; the torque is computed by the robot, never here.
-#pragma once
+#ifndef G1_JOINT_COMMAND_HPP
+#define G1_JOINT_COMMAND_HPP
 
 #include "config.hpp"
 #include "types.hpp"
@@ -27,3 +28,5 @@ JointCommand make_fixstand_command(const Config& config, const JointArray& start
 JointCommand make_policy_command(const Config& config, const JointArray& q_target);
 
 }  // namespace g1
+
+#endif  // G1_JOINT_COMMAND_HPP

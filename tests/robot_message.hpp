@@ -1,5 +1,6 @@
 // A valid LowState message as the robot would send it: upright, joints at the given positions, mode_machine 10.
-#pragma once
+#ifndef G1_ROBOT_MESSAGE_HPP
+#define G1_ROBOT_MESSAGE_HPP
 
 #include "io.hpp"
 
@@ -18,3 +19,5 @@ inline g1::LowStateMsg robot_message(std::uint32_t tick, const g1::JointArray& q
   seal(message);
   return message;
 }
+
+#endif  // G1_ROBOT_MESSAGE_HPP

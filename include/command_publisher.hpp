@@ -1,6 +1,7 @@
 // Sending side of the robot interface: JointCommand -> LowCmd on rt/lowcmd. It also listens to that topic to notice
 // another program that commands the motors.
-#pragma once
+#ifndef G1_COMMAND_PUBLISHER_HPP
+#define G1_COMMAND_PUBLISHER_HPP
 
 #include <array>
 #include <cstdint>
@@ -33,9 +34,6 @@ class CommandPublisher {
   // - `still_valid` returns false: the reasons for the command no longer hold.
   SendResult publish(const JointCommand& command, std::int64_t foreign_seen_ns, const std::function<bool()>& still_valid);
 
-  // Time directly before the last write; 0 = none yet. For the control loop only, like publish().
-  std::int64_t last_write_ns() const { return last_write_ns_; }
-
   // Time of the last LowCmd on the topic that did not come from us; 0 = never. A program that has opened the topic
   // but sends nothing cannot be noticed, and one single message can get lost in the SDK.
   std::int64_t last_foreign_ns() const;
@@ -51,10 +49,10 @@ class CommandPublisher {
   std::size_t sent_count_ = 0;
   std::int64_t last_foreign_ns_ = 0;
 
-  std::int64_t last_write_ns_ = 0;  // used by the control loop only
-
   unitree::robot::ChannelPublisher<LowCmdMsg> publisher_{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> subscriber_{kLowCmdTopic};
 };
 
 }  // namespace g1
+
+#endif  // G1_COMMAND_PUBLISHER_HPP

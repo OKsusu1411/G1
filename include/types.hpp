@@ -1,6 +1,7 @@
 // Data shared by all modules. Everything here is in joint space: 23 joints in the order of kJointNames.
 // SDK motor slots exist only in io.cpp and command_publisher.cpp.
-#pragma once
+#ifndef G1_TYPES_HPP
+#define G1_TYPES_HPP
 
 #include <algorithm>
 #include <array>
@@ -52,12 +53,10 @@ struct RobotState {
   std::uint32_t tick = 0;            // counter of the robot, 1 ms per count
   JointArray q{};                    // joint position [rad], measured
   JointArray dq{};                   // joint velocity [rad/s], measured
-  JointArray tau_est{};              // joint torque [N m], ESTIMATED by the motor firmware
   std::array<std::uint32_t, kJoints> motor_error{};  // motor status word, 0 = no error
   std::array<std::int16_t, kJoints> winding_temp{};  // [deg C]
   std::array<float, 4> quaternion{};  // pelvis IMU (w, x, y, z), rotates pelvis vectors into the world frame
   std::array<float, 3> gyro{};        // pelvis angular velocity in the pelvis frame [rad/s]
-  std::array<float, 3> acc{};         // pelvis acceleration in the pelvis frame [m/s^2]
   std::array<std::uint8_t, 40> remote{};  // raw packet of the wireless remote, see gamepad.hpp
 };
 
@@ -85,3 +84,5 @@ inline double tilt(const std::array<float, 4>& quaternion) {
 }
 
 }  // namespace g1
+
+#endif  // G1_TYPES_HPP

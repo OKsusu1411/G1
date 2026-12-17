@@ -1,5 +1,6 @@
 // Minimal test helper: a failed check is printed and counted; test_result() is the exit code.
-#pragma once
+#ifndef G1_CHECK_HPP
+#define G1_CHECK_HPP
 
 #include <unistd.h>
 
@@ -68,3 +69,5 @@ inline int test_result(const char* name) {
   std::printf("%s: %d checks, %d failures\n", name, g_checks, g_failures);
   return g_failures == 0 && g_checks > 0 ? 0 : 1;
 }
+
+#endif  // G1_CHECK_HPP

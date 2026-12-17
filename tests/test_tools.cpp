@@ -1,14 +1,10 @@
-// The read-only programs against a fake robot (domain 1 / lo): what they report and record, and that they send nothing.
-//   test_tools G1_DIAGNOSTICS G1_LOGGER
+// g1_diagnostics against a fake robot (domain 1 / lo): what it reports, and that it sends nothing.
+//   test_tools G1_DIAGNOSTICS
 #include <sys/wait.h>
 
 #include <atomic>
-#include <fstream>
-#include <map>
-#include <sstream>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "check.hpp"
 #include "command_publisher.hpp"
@@ -54,8 +50,8 @@ bool says(const std::string& text) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) return 2;
-  const std::string diagnostics = argv[1], logger = argv[2];
+  if (argc != 2) return 2;
+  const std::string diagnostics = argv[1];
   open_simulation_network();
   auto& state = *new unitree::robot::ChannelPublisher<LowStateMsg>(kLowStateTopic);
   auto& other_program = *new unitree::robot::ChannelPublisher<LowCmdMsg>(kLowCmdTopic);
@@ -79,36 +75,7 @@ int main(int argc, char** argv) {
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: crc") && says("PROBLEM  motor status     left_knee_joint: 0x80"));
 
-  const std::string file = "/tmp/g1_test_log_" + std::to_string(getpid()) + ".csv";
-  run("timeout -s INT 2 " + logger + " sim " + file + " 1");  // Ctrl-C after 2 s
-  CHECK(says("0 lost"));
-  CHECK(lowcmds == 0);  // none of the programs has sent a command
-
-  std::ifstream csv(file);
-  std::string text;
-  std::getline(csv, text);
-  std::vector<std::string> names;
-  std::stringstream header(text);
-  for (std::string name; std::getline(header, name, ',');) names.push_back(name);
-  int lines = 0, invalid = 0;
-  long long previous_ns = 0, previous_tick = 0;
-  while (std::getline(csv, text)) {
-    std::map<std::string, std::string> row;
-    std::stringstream line(text);
-    std::size_t column = 0;
-    for (std::string value; std::getline(line, value, ','); ++column) row[names.at(column)] = value;
-    CHECK(column == names.size());
-    ++lines;
-    invalid += row["check"] == "crc" ? 1 : 0;
-    CHECK((row["check"] == "crc") == (std::stoll(row["tick"]) % 10 == 0));  // invalid messages are recorded as such
-    CHECK(row["m18_q"] == "1.25" && row["m26_temp_wind"] == "61" && row["m3_status"] == "128" && row["mode_machine"] == "10");
-    CHECK(std::stoll(row["received_ns"]) > previous_ns && std::stoll(row["tick"]) > previous_tick);
-    previous_ns = std::stoll(row["received_ns"]);
-    previous_tick = std::stoll(row["tick"]);
-  }
-  std::remove(file.c_str());
-  std::printf("logger: %d lines, %d of them invalid\n", lines, invalid);
-  CHECK(lines > 700 && invalid > 50);
+  CHECK(lowcmds == 0);  // it has not sent a command
 
   fault = 0;
   std::thread([&] {
