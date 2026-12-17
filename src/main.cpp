@@ -56,15 +56,14 @@ int run() {
   std::printf("g1_ctrl: %s mode, start checks for 2 s, nothing is sent yet\n",
               config.hardware ? "HARDWARE" : "simulation");
   std::fflush(stdout);
+  input.start_keyboard();  // before the checks: a stop or exit typed meanwhile prevents the start
   controller.start();
 
   // 5. Control until exit or loss of authority, beginning with damping in Passive.
   std::printf("%s\n", g1::kKeyHelp);
   std::fflush(stdout);
-  input.start_keyboard();
   controller.run();
 
-  input.restore_terminal();
   std::printf("%s", controller.report().c_str());
   return controller.lost_authority() ? 3 : 0;
 }
@@ -78,5 +77,6 @@ int main() {
   } catch (const std::exception& error) {
     std::fprintf(stderr, "g1_ctrl: %s\n", error.what());
   }
+  if (operator_input != nullptr) operator_input->restore_terminal();
   g1::finish_process(exit_code);
 }

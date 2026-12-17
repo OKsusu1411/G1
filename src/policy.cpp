@@ -79,8 +79,8 @@ OnnxRunner::OnnxRunner(const Config& config) {
   options.SetIntraOpNumThreads(1);  // a small network: worker threads would only add jitter
   options.SetInterOpNumThreads(1);
   session_ = Ort::Session(env_, config.policy_path.c_str(), options);
-  // The first run is slow, so it must not happen in the control loop. It also proves the tensor contract: ONNX Runtime
-  // compares names, types and shapes with the tensors that run() passes.
+  // The first run is slow, so it must not happen in the control loop. It also shows that the file accepts the tensors
+  // of run(): ONNX Runtime throws if a name, type or size does not fit.
   run(std::vector<float>(static_cast<std::size_t>(observation_size(config))));
 }
 

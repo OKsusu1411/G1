@@ -1,8 +1,10 @@
 #include "operator_input.hpp"
 
+#include <poll.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <thread>
 #include <utility>
@@ -26,7 +28,13 @@ void OperatorInput::start_keyboard() {
   }
   std::thread([this] {
     char key = 0;
-    while (read(STDIN_FILENO, &key, 1) == 1) handle_key(key);
+    while (true) {
+      pollfd terminal{STDIN_FILENO, POLLIN, 0};  // waits also if another program has made the terminal non-blocking
+      poll(&terminal, 1, -1);
+      const ssize_t count = read(STDIN_FILENO, &key, 1);
+      if (count == 1) handle_key(key);
+      if (count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR)) return;  // closed
+    }
   }).detach();
 }
 

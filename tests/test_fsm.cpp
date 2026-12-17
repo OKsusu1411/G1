@@ -268,6 +268,13 @@ int main() {
     }
   }
 
+  {  // both too old: the expired command must not be forgotten, even if the next state is fresh
+    Bench bench;
+    bench.to_rl();
+    bench.cycle({}, [](auto& i) { i.robot.received_ns = i.now_ns - 22 * kMs; }, 32 * kMs);
+    CHECK(!bench.sent && bench.fsm.mode() == Mode::Passive && bench.saw("command older than 30 ms"));
+  }
+
   // ---- Several faults at once: authority, exit, state, tilt, stop
   {
     const Change everything = [](auto& i) {
@@ -322,6 +329,7 @@ int main() {
   refused_start([](auto& i) { i.robot.reject_streak = 3; }, "LowState: invalid messages");
   refused_start([](auto& i) { i.robot.wrong_mode = true; }, "LowState: wrong mode_machine");
   refused_start([](auto& i) { i.robot.stop_chord = true; }, "stop is pressed");
+  refused_start([](auto& i) { i.requests.stop = true; }, "stop is pressed");
   refused_start([](auto& i) { i.requests.exit = true; }, "exit requested");
   refused_start([](auto& i) { i.authority = {}; }, "motion service not confirmed released");
   refused_start([](auto& i) { i.authority.active_mode = "ai"; }, "motion service not confirmed released");

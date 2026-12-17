@@ -197,7 +197,8 @@ void start_checks(World& world) {
   world.stop_chord = false;
   world.input.request_exit();  // Ctrl-C while the checks are running
   refused("exit requested");
-  world.input.take_requests();
+  world.input.handle_key(' ');
+  refused("stop is pressed");
   CHECK(world.count() == 0);
 
   std::atomic<bool> sending{true};
@@ -211,8 +212,10 @@ void start_checks(World& world) {
   sending = false;
   foreign.join();
 
+  world.input.handle_key('f');  // typed during the checks: has no effect later
   CHECK(world.start().empty());
-  CHECK(world.last().damping());
+  wait_ms(200);
+  CHECK(world.damping_count() >= 25 && world.last().damping());
   world.exit();
 }
 

@@ -37,7 +37,7 @@ void Fsm::start(const FsmInput& input) {
   if (input.requests.exit) refuse_start("exit requested");
   const std::string problem = state_problem(input);
   if (!problem.empty()) refuse_start("LowState: " + problem);
-  if (input.robot.stop_chord) refuse_start("stop is pressed on the remote");
+  if (input.requests.stop || input.robot.stop_chord) refuse_start("stop is pressed");
   if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
     refuse_start("another LowCmd publisher");
@@ -67,15 +67,13 @@ bool Fsm::may_publish(const FsmInput& newest) {
   if (mode_ == Mode::Passive) return true;               // damping is right whatever the robot or the operator does
 
   if (newest.requests.stop || newest.requests.exit || newest.robot.stop_chord) return false;
-  if (newest.now_ns - newest.robot.received_ns > kStateTimeoutNs) return false;
-
   // The policy step took too long. The next update() cannot see this, because it starts from a new robot state. So the
-  // reaction has to come from here, unlike for the reasons above.
+  // reaction has to come from here, unlike for all the other reasons.
   if (mode_ == Mode::RL && newest.now_ns - command_state_ns_ > kCommandTimeoutNs) {
     policy_fault("command older than 30 ms");
     return false;
   }
-  return true;
+  return newest.now_ns - newest.robot.received_ns <= kStateTimeoutNs;
 }
 
 // ------------------------------------------------------------------------------------------------------------ faults

@@ -63,7 +63,8 @@ class StateReader {
 
   // The newest sample with the events since the previous read. Clears the events.
   StateSnapshot read();
-  StateSnapshot peek();  // the same, but the events stay for the next read()
+  // For the second look in a cycle: what has happened since the last read(). The events stay for the next one.
+  StateSnapshot peek();
 
   void receive(const LowStateMsg& message);  // the LowState callback; tests call it directly
 

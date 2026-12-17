@@ -45,7 +45,7 @@ void Controller::start() {
   std::this_thread::sleep_for(std::chrono::milliseconds(1500));
   reader_.read();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
-  fsm_.start(collect(reader_.read(), input_.peek_requests()));
+  fsm_.start(collect(reader_.read(), input_.take_requests()));  // an activation typed too early is dropped
 }
 
 void Controller::run() {

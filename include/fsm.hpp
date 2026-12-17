@@ -49,8 +49,9 @@ class Fsm {
   // The policy gave no usable target in this cycle: RL -> Passive.
   void policy_fault(const std::string& reason);
 
-  // Directly before sending: may the command of this cycle still leave? `newest` was read after the policy step. Checks
-  // only authority, stop and the age of state and command. If not, nothing is sent, and the next update() reacts.
+  // Directly before sending: may the command of this cycle still leave? `newest` was read after the policy step.
+  // Damping needs only authority; FixStand and RL also need that there is no stop and that state and command are not
+  // too old. If not, nothing is sent, and the next update() reacts. Only for an expired RL command the reaction is here.
   bool may_publish(const FsmInput& newest);
 
   Mode mode() const { return mode_; }

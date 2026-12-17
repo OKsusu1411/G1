@@ -3,7 +3,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <sstream>
+#include <thread>
 
 #include "check.hpp"
 #include "config.hpp"
@@ -97,5 +99,20 @@ int main() {
   CHECK(requests.fixstand && requests.stop && requests.exit);
   requests = input.peek_requests();
   CHECK(!requests.fixstand && !requests.stop && !requests.exit);
+
+  // ---- The keyboard thread, on a terminal that somebody has made non-blocking
+  auto& keyboard = *new OperatorInput(config);  // never destroyed, its thread uses it
+  const int typing = posix_openpt(O_RDWR | O_NOCTTY);
+  grantpt(typing);
+  unlockpt(typing);
+  dup2(open(ptsname(typing), O_RDWR | O_NOCTTY | O_NONBLOCK), STDIN_FILENO);
+  keyboard.start_keyboard();
+  for (const char* key : {" ", "q"}) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // nothing to read meanwhile
+    CHECK(write(typing, key, 1) == 1);
+  }
+  for (int i = 0; i < 100 && !keyboard.peek_requests().exit; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  CHECK(keyboard.peek_requests().stop && keyboard.peek_requests().exit);
+  keyboard.restore_terminal();
   return test_result("test_operator");
 }
