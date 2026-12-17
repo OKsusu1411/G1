@@ -85,24 +85,25 @@ void Controller::run_cycle() {
   }
 
   // 4. Check again with the newest inputs, then 5. send. Idle and Silent send nothing.
-  // If this thread was held up between 4 and 5, the publisher finds that the check has expired: check once more. The
-  // state machine then sees what is too old and chooses damping or silence.
+  // If this thread was held up between 4 and 5, the publisher finds that the check no longer holds: check once more.
+  // The state machine then sees what has changed and chooses damping or silence.
   const std::int64_t send_start_ns = now_ns();
   const std::int64_t previous_write_ns = publisher_.last_write_ns();
-  SendResult result = SendResult::Expired;
+  SendResult result = SendResult::NotValid;
   std::int64_t authority_ns = 0;
-  for (int attempt = 0; attempt < 2 && result == SendResult::Expired && fsm_.publishing(); ++attempt) {
+  for (int attempt = 0; attempt < 2 && result == SendResult::NotValid && fsm_.publishing(); ++attempt) {
     FsmInput newest = read_inputs(Read::Second);
     newest.policy_error = policy_error;
     tick = newest.robot.state.tick;
     authority_ns = newest.authority.checked_ns;
     fsm_.recheck(newest);
     if (!fsm_.publishing()) break;
-    const bool denied = hardware_ && motion_service_.latest().last_not_released_ns != newest.authority.last_not_released_ns;
-    if (!denied) {  // else: the motion service has answered differently since the read
-      result = publisher_.publish(fsm_.command(newest.now_ns, policy_output.q_target), newest.last_foreign_ns,
-                                  fsm_.decision_expires_ns());
-    }
+    const auto still_valid = [&] {
+      const bool same_answer =
+          !hardware_ || motion_service_.latest().last_not_released_ns == newest.authority.last_not_released_ns;
+      return same_answer && now_ns() <= fsm_.decision_expires_ns();
+    };
+    result = publisher_.publish(fsm_.command(newest.now_ns, policy_output.q_target), newest.last_foreign_ns, still_valid);
   }
   // After ForeignCommand nothing was sent, and the next cycle goes to Silent. After Failed nothing can be done here;
   // the next cycle sends a new command.

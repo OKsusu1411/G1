@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <unitree/idl/hg/LowCmd_.hpp>
 #include <unitree/robot/channel/channel_publisher.hpp>
@@ -21,15 +22,16 @@ std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowSta
 // Motor mode 1 (enabled) for the 23 joints; every other slot stays mode 0 with all values zero. CRC included.
 LowCmdMsg encode(const JointCommand& command);
 
-enum class SendResult { Sent, Failed, Expired, ForeignCommand };
+enum class SendResult { Sent, Failed, NotValid, ForeignCommand };
 
 class CommandPublisher {
  public:
   void start();  // opens the topic; the network must be open. Must never be destroyed afterwards
 
-  // Sends the command now. Not sent, checked directly before the write: a command whose time is over, and any command
-  // if another program has sent one since the caller looked (`foreign_seen_ns` = last_foreign_ns() at that time).
-  SendResult publish(const JointCommand& command, std::int64_t foreign_seen_ns, std::int64_t expires_ns = kNeverExpires);
+  // Sends the command, unless directly before the write
+  // - another program has sent one since the caller looked (`foreign_seen_ns` = last_foreign_ns() at that time), or
+  // - `still_valid` returns false: the reasons for the command no longer hold.
+  SendResult publish(const JointCommand& command, std::int64_t foreign_seen_ns, const std::function<bool()>& still_valid);
 
   // Time directly before the last write; 0 = none yet. For the control loop only, like publish().
   std::int64_t last_write_ns() const { return last_write_ns_; }

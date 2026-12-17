@@ -262,6 +262,12 @@ int main() {
       CHECK(bench.saw(order[removed]));
     }
   }
+  {  // an exit found by the second read ends the damping at the same time as any other
+    Bench bench;
+    bench.to_rl();
+    bench.cycle({}, [](auto& i) { i.requests.exit = true; });
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.decision_expires_ns() == bench.now + kMs + 2000 * kMs);
+  }
   {  // authority lost during the exit damping: silent at once
     Bench bench;
     bench.to_rl();

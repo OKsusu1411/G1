@@ -76,14 +76,13 @@ void CommandPublisher::start() {
 }
 
 SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t foreign_seen_ns,
-                                     std::int64_t expires_ns) {
+                                     const std::function<bool()>& still_valid) {
   const LowCmdMsg message = encode(command);
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (last_foreign_ns_ != foreign_seen_ns) return SendResult::ForeignCommand;
-    const std::int64_t now = now_ns();
-    if (now > expires_ns) return SendResult::Expired;
-    last_write_ns_ = now;
+    if (!still_valid()) return SendResult::NotValid;
+    last_write_ns_ = now_ns();
     // Before the write, because the message can come back before Write returns. It stays also if Write reports a
     // failure: nobody knows whether the message has left.
     sent_[sent_count_++ % kRemembered] = message.crc();

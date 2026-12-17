@@ -155,9 +155,10 @@ int main() {
 
   // ---- Own commands are recognised, foreign ones are not; an expired command is not sent
   open_simulation_network();
+  const auto valid = [] { return true; };
   auto& publisher = *new CommandPublisher;  // never destroyed, see command_publisher.hpp
   publisher.start();
-  CHECK(publisher.publish(command, 0) == SendResult::Sent);
+  CHECK(publisher.publish(command, 0, valid) == SendResult::Sent);
   const std::int64_t first_write = publisher.last_write_ns();
   CHECK(first_write != 0);
   wait_ms(50);
@@ -166,12 +167,12 @@ int main() {
 
   JointCommand late = command;
   late.q[0] = 9;
-  CHECK(publisher.publish(late, 0, now_ns() - 1) == SendResult::Expired);
+  CHECK(publisher.publish(late, 0, [] { return false; }) == SendResult::NotValid);
   CHECK(publisher.last_write_ns() == first_write);
-  CHECK(publisher.publish(late, 0, now_ns() + 1'000'000'000) == SendResult::Sent);
+  CHECK(publisher.publish(late, 0, valid) == SendResult::Sent);
   for (int i = 0; i < 12; ++i) {
     late.q[0] = static_cast<float>(20 + i);
-    publisher.publish(late, 0);
+    publisher.publish(late, 0, valid);
   }
   wait_ms(50);
   CHECK(publisher.last_foreign_ns() == 0);
@@ -179,9 +180,9 @@ int main() {
   const std::int64_t foreign = publisher.last_foreign_ns();
   CHECK(foreign != 0);
   const std::int64_t last_write = publisher.last_write_ns();
-  CHECK(publisher.publish(command, 0) == SendResult::ForeignCommand);  // decided before the foreign command came
+  CHECK(publisher.publish(command, 0, valid) == SendResult::ForeignCommand);  // decided before the foreign command came
   CHECK(publisher.last_write_ns() == last_write);
-  CHECK(publisher.publish(command, foreign) == SendResult::Sent);
+  CHECK(publisher.publish(command, foreign, valid) == SendResult::Sent);
 
   std::printf("test_io: %d checks, %d failures\n", g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);

@@ -65,19 +65,7 @@ void Fsm::update(const FsmInput& input) {
 
 void Fsm::recheck(const FsmInput& input) {
   const Finding finding = first_fault(input);
-  if (finding.fault == Fault::None) {
-    // The first moment at which one of the ages that were just accepted is over its limit.
-    decision_expires_ns_ = input.robot.received_ns + to_ns(config_.control.state_timeout_s);
-    if (mode_ == Mode::RL) decision_expires_ns_ = std::min(decision_expires_ns_, target_expires_ns());
-    if (hardware_) decision_expires_ns_ = std::min(decision_expires_ns_, input.authority.checked_ns + kAuthorityMaxAgeNs);
-    return;
-  }
-  // With a fault only damping is possible, for which the age of the robot state does not matter.
-  decision_expires_ns_ = hardware_ ? input.authority.checked_ns + kAuthorityMaxAgeNs : kNeverExpires;
-  if (exiting_) {
-    decision_expires_ns_ = std::min(decision_expires_ns_, exit_start_ns_ + to_ns(config_.fsm.exit_damping_s));
-  }
-  if (armed_now_) {  // nothing has been sent yet: as if the arm key had never been pressed
+  if (finding.fault != Fault::None && armed_now_) {  // nothing has been sent yet: as if arm had never been pressed
     mode_ = Mode::Idle;
     rl_entries_ = 0;
     events_.clear();
@@ -85,7 +73,16 @@ void Fsm::recheck(const FsmInput& input) {
     finished_ = input.requests.exit;
     return;
   }
-  react(finding, input.now_ns);
+  if (finding.fault != Fault::None) react(finding, input.now_ns);
+
+  // The first moment at which something that was just accepted is over its limit.
+  decision_expires_ns_ = kNeverExpires;
+  const auto until = [this](std::int64_t time_ns) { decision_expires_ns_ = std::min(decision_expires_ns_, time_ns); };
+  if (hardware_) until(input.authority.checked_ns + kAuthorityMaxAgeNs);
+  if (exiting_) until(exit_start_ns_ + to_ns(config_.fsm.exit_damping_s));
+  if (finding.fault == Fault::None) until(input.robot.received_ns + to_ns(config_.control.state_timeout_s));
+  if (mode_ == Mode::RL) until(target_expires_ns());
+  // After a fault only damping is possible, and for that the age of the robot state does not matter.
 }
 
 // ------------------------------------------------------------------------------------------------------------ faults
