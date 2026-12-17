@@ -141,8 +141,10 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("RL -> Passive: user stop"));
     bench.cycle([](auto& i) { i.requests.exit = true; });
     CHECK(bench.saw("exit requested: damping, then stop") && bench.fsm.mode() == Mode::Passive);
+    const std::int64_t end = bench.now + 2000 * kMs;
     for (int k = 0; k < 199; ++k) bench.cycle([](auto& i) { i.requests.fixstand = true; i.robot.received_ns = 1; });
     CHECK(bench.fsm.mode() == Mode::Passive && !bench.fsm.finished());  // nothing interrupts the damping
+    CHECK(bench.fsm.decision_expires_ns() == end);  // no damping after the two seconds
     bench.cycle();
     CHECK(bench.fsm.finished() && bench.fsm.mode() == Mode::Silent && !bench.fsm.lost_authority());
     CHECK(bench.saw("exit sequence complete; publishing stopped"));

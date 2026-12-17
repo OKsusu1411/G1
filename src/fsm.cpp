@@ -74,6 +74,9 @@ void Fsm::recheck(const FsmInput& input) {
   }
   // With a fault only damping is possible, for which the age of the robot state does not matter.
   decision_expires_ns_ = hardware_ ? input.authority.checked_ns + kAuthorityMaxAgeNs : kNeverExpires;
+  if (exiting_) {
+    decision_expires_ns_ = std::min(decision_expires_ns_, exit_start_ns_ + to_ns(config_.fsm.exit_damping_s));
+  }
   if (armed_now_) {  // nothing has been sent yet: as if the arm key had never been pressed
     mode_ = Mode::Idle;
     rl_entries_ = 0;

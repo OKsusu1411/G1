@@ -97,7 +97,9 @@ void Controller::run_cycle() {
     tick = newest.robot.state.tick;
     authority_ns = newest.authority.checked_ns;
     fsm_.recheck(newest);
-    if (fsm_.publishing()) {
+    if (!fsm_.publishing()) break;
+    const bool denied = hardware_ && motion_service_.latest().last_not_released_ns != newest.authority.last_not_released_ns;
+    if (!denied) {  // else: the motion service has answered differently since the read
       result = publisher_.publish(fsm_.command(newest.now_ns, policy_output.q_target), newest.last_foreign_ns,
                                   fsm_.decision_expires_ns());
     }
