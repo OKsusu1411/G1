@@ -51,7 +51,7 @@ void Controller::run() {
     run_cycle();
     ++cycles_;
 
-    // 6. Wait for the next cycle.
+    // 6. Wait until the next cycle.
     const auto now = Clock::now();
     if (now > deadline) {
       ++deadline_misses_;
@@ -65,66 +65,50 @@ void Controller::run() {
 // One cycle. The command is computed from the state read in this very cycle: no buffer between policy and robot.
 void Controller::run_cycle() {
   // 1. Read robot state and operator input.
-  FsmInput input = read_inputs();
-  input.requests = input_.take_requests();
+  const FsmInput input = collect(reader_.read(), input_.take_requests());
 
-  // 2. Update the state machine: faults first, then the operator's requests.
+  // 2. Safety checks, then the operator's requests.
   fsm_.update(input);
 
-  // 3. Run the policy if it is in control. Outside RL its memory is kept empty, as at the start of a training episode.
-  PolicyResult policy;
+  // 3. Compute the motor command. Outside RL the memory of the policy is kept empty, as at the start of a training
+  //    episode.
+  JointArray q_target{};  // used in RL only
   if (fsm_.mode() == Mode::RL) {
-    policy = run_policy(input.robot.state);
+    q_target = run_policy(input.robot.state);
   } else {
     policy_.reset();
   }
 
-  // 4. + 5. Check again, generate the motor command and publish it. Idle and Silent send nothing.
-  if (fsm_.publishing()) check_and_send(policy);
+  if (fsm_.publishing()) {  // Idle and Silent send nothing
+    const LowCmdMsg message = encode(fsm_.command(input.now_ns, q_target));
 
+    // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next
+    //    cycle finds every event and reacts to it.
+    const bool allowed = fsm_.may_publish(collect(reader_.peek(), input_.peek_requests()));
+
+    // 5. Publish. After a failed write the next cycle sends a new command.
+    if (allowed && !publisher_.publish(message)) ++write_errors_;
+  }
   print_messages();
 }
 
-FsmInput Controller::read_inputs() {
+FsmInput Controller::collect(const StateSnapshot& robot, const Requests& requests) const {
   FsmInput input;
-  input.robot = reader_.read();
+  input.robot = robot;
+  input.requests = requests;
   input.last_foreign_ns = publisher_.last_foreign_ns();
   if (config_.hardware) input.authority = motion_service_.latest();
   input.now_ns = now_ns();  // last: waiting for any of the above counts as age
   return input;
 }
 
-Controller::PolicyResult Controller::run_policy(const RobotState& state) {
-  PolicyResult result;
+// Every failure ends here, whatever its cause: the mode becomes Passive, and this cycle already sends damping.
+JointArray Controller::run_policy(const RobotState& state) {
   try {
-    result.q_target = policy_.step(state, input_.velocity());
-  } catch (const std::exception& error) {  // must not end the program: the state machine answers with damping
-    result.error = error.what();
-  }
-  return result;
-}
-
-// The inference takes time, so the world can have changed since the first check: look again directly before sending.
-void Controller::check_and_send(const PolicyResult& policy) {
-  // Normally one pass. If the thread was held up between check and write, the publisher refuses the outdated command;
-  // the second pass then lets the state machine see what has changed, so that damping is sent instead.
-  for (int pass = 0; pass < 2; ++pass) {
-    FsmInput newest = read_inputs();
-    newest.requests = input_.take_stop(newest.robot.stop_chord);
-    newest.policy_error = policy.error;
-    fsm_.recheck(newest);
-    if (!fsm_.publishing()) return;
-
-    const auto still_valid = [&] {
-      const bool same_answer =
-          !config_.hardware || motion_service_.last_not_released_ns() == newest.authority.last_not_released_ns;
-      return same_answer && now_ns() <= fsm_.decision_expires_ns();
-    };
-    const JointCommand command = fsm_.command(newest.now_ns, policy.q_target);
-    const SendResult result = publisher_.publish(command, newest.last_foreign_ns, still_valid);
-    if (result == SendResult::Sent) fsm_.command_sent();
-    if (result == SendResult::Failed) ++write_errors_;  // the next cycle sends a new command
-    if (result != SendResult::NotValid) return;         // a foreign command is seen by the next cycle: Silent
+    return policy_.step(state, input_.velocity());
+  } catch (const std::exception& error) {
+    fsm_.policy_fault(error.what());
+    return {};
   }
 }
 

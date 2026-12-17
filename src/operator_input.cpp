@@ -62,12 +62,10 @@ Requests OperatorInput::take_requests() {
   return requests;
 }
 
-Requests OperatorInput::take_stop(bool remote_stop) {
+Requests OperatorInput::peek_requests() {
   const std::lock_guard<std::mutex> lock(mutex_);
-  Requests requests;
-  requests.stop = std::exchange(pending_.stop, false);
-  requests.exit = exit_.exchange(false);
-  if (requests.stop || requests.exit || remote_stop) pending_ = {};
+  Requests requests = pending_;
+  requests.exit = exit_;
   return requests;
 }
 

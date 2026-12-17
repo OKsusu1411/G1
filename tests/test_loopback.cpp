@@ -190,15 +190,16 @@ void policy_faults(World& world) {
   world.expect_damping();
   const auto commands = world.since(start);
   for (const auto& command : commands) CHECK(command.damping());
-  // 25 ms at the entry: the first target is too late
-  world.inference_ms = 25;
+  // 22 ms from the entry on: later than two deadlines, but younger than 30 ms, so every target is sent
+  world.inference_ms = 22;
   world.input.handle_key('f');
   wait_ms(3100);
   start = world.count();
   world.input.handle_key('r');
-  wait_ms(200);
-  for (const auto& command : world.since(start)) CHECK(!command.policy());
-  world.expect_damping();
+  wait_ms(300);
+  const auto slow = world.since(start);
+  CHECK(std::count_if(slow.begin(), slow.end(), [](const auto& command) { return command.policy(); }) >= 10);
+  CHECK(world.last().policy());
   world.exit();
 }
 

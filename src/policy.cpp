@@ -119,7 +119,7 @@ JointArray Policy::step(const RobotState& state, const VelocityCommand& command)
   const JointArray q_target = action_to_target(config_, action);
   // Every target depends on one action, so this finds a NaN in the action as well as an overflow in the scaling.
   if (!std::all_of(q_target.begin(), q_target.end(), [](float q) { return std::isfinite(q); })) {
-    throw std::runtime_error("non-finite action");
+    throw std::runtime_error("non-finite joint target");
   }
   observation_.set_previous_action(action);  // raw, before scaling, as in the training
   return q_target;

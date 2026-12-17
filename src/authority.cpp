@@ -19,6 +19,7 @@ void MotionServiceMonitor::start() {
   client->Init();
 
   std::thread([this, client] {
+    std::int64_t last_not_released_ns = 0;
     auto next = std::chrono::steady_clock::now();
     while (true) {
       AuthorityStatus status;
@@ -29,8 +30,8 @@ void MotionServiceMonitor::start() {
         status.answered = false;
       }
       status.checked_ns = now_ns();
-      if (!status.released()) last_not_released_ns_ = status.checked_ns;  // before the lock, for the check at the write
-      status.last_not_released_ns = last_not_released_ns_;
+      if (!status.released()) last_not_released_ns = status.checked_ns;
+      status.last_not_released_ns = last_not_released_ns;
       {
         const std::lock_guard<std::mutex> lock(mutex_);
         latest_ = status;

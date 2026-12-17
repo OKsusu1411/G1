@@ -37,9 +37,7 @@ class OperatorInput {
   void request_exit() { exit_ = true; }  // for signal handlers: only sets an atomic flag
 
   Requests take_requests();  // everything since the last call
-  // For the second check of a cycle: only stop and exit. A stop, also the one of the remote, deletes the activations
-  // that still wait, so that a key pressed before a stop cannot act after it.
-  Requests take_stop(bool remote_stop);
+  Requests peek_requests();  // the same, but they stay for the next take_requests()
 
   VelocityCommand velocity();
   std::string take_message();  // text for the operator after a velocity key

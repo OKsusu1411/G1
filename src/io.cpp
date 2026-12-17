@@ -183,4 +183,9 @@ StateSnapshot StateReader::read() {
   return result;
 }
 
+StateSnapshot StateReader::peek() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return latest_;
+}
+
 }  // namespace g1

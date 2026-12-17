@@ -32,15 +32,10 @@ class Controller {
   std::string report() const;  // counters as text
 
  private:
-  struct PolicyResult {
-    JointArray q_target{};
-    std::string error;  // empty = the target can be used
-  };
-
   void run_cycle();
-  FsmInput read_inputs();
-  PolicyResult run_policy(const RobotState& state);
-  void check_and_send(const PolicyResult& policy);
+  // Adds the other inputs and the time to what was read from the robot and from the operator.
+  FsmInput collect(const StateSnapshot& robot, const Requests& requests) const;
+  JointArray run_policy(const RobotState& state);
   void print_messages();
 
   const Config config_;

@@ -77,18 +77,14 @@ void CommandPublisher::start() {
   publisher_.InitChannel();
 }
 
-SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t foreign_seen_ns,
-                                     const std::function<bool()>& still_valid) {
-  const LowCmdMsg message = encode(command);
+bool CommandPublisher::publish(const LowCmdMsg& message) {
   {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    if (last_foreign_ns_ != foreign_seen_ns) return SendResult::ForeignCommand;
-    if (!still_valid()) return SendResult::NotValid;
     // Before the write, because the message can come back before Write returns. It stays also if Write reports a
     // failure: nobody knows whether the message has left.
+    const std::lock_guard<std::mutex> lock(mutex_);
     sent_[sent_count_++ % kRemembered] = message.crc();
   }
-  return publisher_.Write(message) ? SendResult::Sent : SendResult::Failed;
+  return publisher_.Write(message);
 }
 
 void CommandPublisher::receive(const LowCmdMsg& message) {

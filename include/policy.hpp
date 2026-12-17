@@ -82,7 +82,7 @@ class Policy {
 
   void reset() { observation_.reset(); }  // before every RL episode
 
-  // One control step: joint target [rad]. Throws if the inference fails or an action is not finite.
+  // One control step: joint target [rad]. Throws if the inference fails or a target is not finite.
   JointArray step(const RobotState& state, const VelocityCommand& command);
 
  private:

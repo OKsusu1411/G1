@@ -5,7 +5,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <mutex>
 #include <unitree/idl/hg/LowCmd_.hpp>
 #include <unitree/robot/channel/channel_publisher.hpp>
@@ -23,16 +22,11 @@ std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowSta
 // Motor mode 1 (enabled) for the 23 joints; every other slot stays mode 0 with all values zero. CRC included.
 LowCmdMsg encode(const JointCommand& command);
 
-enum class SendResult { Sent, Failed, NotValid, ForeignCommand };
-
 class CommandPublisher {
  public:
   void start();  // opens the topic; the network must be open. Must never be destroyed afterwards
 
-  // Sends the command, unless directly before the write
-  // - another program has sent one since the caller looked (`foreign_seen_ns` = last_foreign_ns() at that time), or
-  // - `still_valid` returns false: the reasons for the command no longer hold.
-  SendResult publish(const JointCommand& command, std::int64_t foreign_seen_ns, const std::function<bool()>& still_valid);
+  bool publish(const LowCmdMsg& message);  // false = the SDK reports a failure
 
   // Time of the last LowCmd on the topic that did not come from us; 0 = never. A program that has opened the topic
   // but sends nothing cannot be noticed, and one single message can get lost in the SDK.

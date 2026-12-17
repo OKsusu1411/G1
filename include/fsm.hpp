@@ -14,7 +14,6 @@
 #define G1_FSM_HPP
 
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <vector>
 
@@ -29,39 +28,33 @@ namespace g1 {
 enum class Mode { Idle, Passive, FixStand, RL, Silent };
 const char* to_string(Mode mode);
 
-inline constexpr std::int64_t kNeverExpires = std::numeric_limits<std::int64_t>::max();
-
-// Everything a decision depends on. The control loop fills it twice per cycle.
+// Everything a decision depends on.
 struct FsmInput {
   std::int64_t now_ns = 0;  // taken after everything else, so that no age is negative
   StateSnapshot robot;
   std::int64_t last_foreign_ns = 0;  // last LowCmd of another program; 0 = never
   AuthorityStatus authority;         // hardware only
   Requests requests;
-  std::string policy_error;  // second check only: why the policy step of this cycle failed
 };
 
 class Fsm {
  public:
   explicit Fsm(const Config& config) : config_(config) {}
 
-  // First decision of a cycle: faults, then the operator's requests.
+  // The safety check and the transitions, once per cycle: faults first, then the operator's requests.
   void update(const FsmInput& input);
 
-  // Second decision, after the policy step and directly before sending: the same faults on newer inputs, and whether
-  // the target of the policy is still fresh. It never activates anything.
-  void recheck(const FsmInput& input);
+  // The policy gave no usable target in this cycle: RL -> Passive.
+  void policy_fault(const std::string& reason);
 
-  // Tells the state machine that the command of this cycle was sent.
-  void command_sent() { first_command_pending_ = false; }
+  // Directly before sending: may the command of this cycle still leave? `newest` was read after the policy step. Checks
+  // only authority, stop and the age of state and command. If not, nothing is sent, and the next update() reacts.
+  bool may_publish(const FsmInput& newest);
 
   Mode mode() const { return mode_; }
   bool publishing() const { return mode_ == Mode::Passive || mode_ == Mode::FixStand || mode_ == Mode::RL; }
   bool finished() const { return finished_; }  // end the control loop
   bool lost_authority() const { return lost_authority_; }
-  // The last recheck() is valid until this time. A command that is not sent by then needs another one.
-  std::int64_t decision_expires_ns() const { return decision_expires_ns_; }
-
   // The command of the current mode. `q_target` is used in RL only.
   JointCommand command(std::int64_t now_ns, const JointArray& q_target) const;
 
@@ -79,9 +72,10 @@ class Fsm {
   void operator_requests(const FsmInput& input);
   void try_to_arm(const FsmInput& input);
 
-  std::string state_problem(const FsmInput& input) const;  // empty = the LowState is usable
+  std::string authority_problem(const FsmInput& input) const;  // empty = only this program commands the motors
+  std::string state_problem(const FsmInput& input) const;      // empty = the LowState is usable
   bool motion_service_released(const FsmInput& input) const;
-  std::int64_t target_expires_ns() const;
+  bool tilted_too_far(const RobotState& state) const;  // hardware mode only
   void go(Mode mode, const std::string& reason);
   void refuse(const std::string& reason) { events_.push_back("refused: " + reason); }
 
@@ -89,12 +83,9 @@ class Fsm {
 
   Mode mode_ = Mode::Idle;
   bool finished_ = false, exiting_ = false, lost_authority_ = false;
-  bool armed_now_ = false;              // this cycle left Idle and has not sent anything yet
-  bool first_command_pending_ = false;  // RL was entered, but none of its commands has been sent yet
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
   std::int64_t foreign_at_arming_ns_ = 0, not_released_at_arming_ns_ = 0;
-  std::int64_t command_state_ns_ = 0;  // reception time of the LowState from which this cycle computes its target
-  std::int64_t decision_expires_ns_ = 0;
+  std::int64_t command_state_ns_ = 0;  // reception time of the LowState from which this cycle computes its command
   JointArray fixstand_start_q_{};
   std::vector<std::string> events_;
 };

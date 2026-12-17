@@ -79,6 +79,7 @@ int main() {
   reader.receive(corrupt);
   CHECK(reader.read().reject_streak == 2);
   reader.receive(corrupt);
+  CHECK(reader.peek().reject_streak == 3);
   CHECK(reader.read().reject_streak == 3);
   reader.receive(good);
   reader.read();
@@ -104,6 +105,7 @@ int main() {
   seal(chord);
   reader.receive(chord);
   reader.receive(good);
+  CHECK(reader.peek().stop_chord && reader.peek().stop_chord);  // a look does not take it away
   CHECK(reader.read().stop_chord);  // a short press
   CHECK(!reader.read().stop_chord);
   reader.receive(chord);
@@ -150,46 +152,31 @@ int main() {
   }
   CHECK(used == 23);
 
-  // ---- Own commands are recognised, foreign ones are not; an expired command is not sent
+  // ---- Own commands are recognised, foreign ones are not
   open_simulation_network();
-  const auto valid = [] { return true; };
   auto& publisher = *new CommandPublisher;  // never destroyed, see command_publisher.hpp
   publisher.start();
   auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(kLowCmdTopic);
-  constexpr float kMustNotBeSent = 77;
   static std::atomic<float> newest{0};
-  static std::atomic<bool> wrong_one_sent{false};
   monitor.InitChannel([](const void* data) {
     newest = static_cast<const LowCmdMsg*>(data)->motor_cmd()[static_cast<std::size_t>(kJointSlots[0])].q();
-    if (newest == kMustNotBeSent) wrong_one_sent = true;
   });
   wait_ms(100);
-  CHECK(publisher.publish(command, 0, valid) == SendResult::Sent);
+  CHECK(publisher.publish(sent));
   wait_ms(50);
   CHECK(newest == command.q[0]);
   publisher.receive(sent);
   CHECK(publisher.last_foreign_ns() == 0);
 
-  JointCommand late = command;
-  late.q[0] = kMustNotBeSent;
-  CHECK(publisher.publish(late, 0, [] { return false; }) == SendResult::NotValid);
-  late.q[0] = 9;
-  CHECK(publisher.publish(late, 0, valid) == SendResult::Sent);
-  for (int i = 0; i < 12; ++i) {
-    late.q[0] = static_cast<float>(20 + i);
-    publisher.publish(late, 0, valid);
+  JointCommand other = command;
+  for (int i = 0; i < 13; ++i) {
+    other.q[0] = static_cast<float>(20 + i);
+    publisher.publish(encode(other));
   }
   wait_ms(50);
   CHECK(publisher.last_foreign_ns() == 0);
   publisher.receive(sent);  // the 14th newest message: too old to be ours
-  const std::int64_t foreign = publisher.last_foreign_ns();
-  CHECK(foreign != 0);
-  late.q[0] = kMustNotBeSent;
-  CHECK(publisher.publish(late, 0, valid) == SendResult::ForeignCommand);  // decided before the foreign command came
-  late.q[0] = 78;
-  CHECK(publisher.publish(late, foreign, valid) == SendResult::Sent);
-  for (int i = 0; i < 100 && newest != 78; ++i) wait_ms(10);
-  CHECK(newest == 78 && !wrong_one_sent);  // the last one has arrived, so nothing is still on the way
+  CHECK(publisher.last_foreign_ns() != 0);
 
   std::printf("test_io: %d checks, %d failures\n", g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);

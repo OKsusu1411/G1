@@ -5,7 +5,6 @@
 #ifndef G1_AUTHORITY_HPP
 #define G1_AUTHORITY_HPP
 
-#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -26,13 +25,10 @@ class MotionServiceMonitor {
  public:
   void start();  // starts the thread, which runs until the process ends: the monitor must never be destroyed
   AuthorityStatus latest() const;
-  // AuthorityStatus::last_not_released_ns without waiting for a lock, for the check directly before a write.
-  std::int64_t last_not_released_ns() const { return last_not_released_ns_; }
 
  private:
   mutable std::mutex mutex_;
   AuthorityStatus latest_;
-  std::atomic<std::int64_t> last_not_released_ns_{0};
 };
 
 }  // namespace g1

@@ -8,12 +8,11 @@ namespace g1 {
 // Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs (io.hpp),
 // kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (joint_command.cpp).
 constexpr std::int64_t kMs = 1'000'000;  // [ns]
-constexpr double kMaxTiltRad = 1;                           // FixStand and RL: more than this from upright is a fault
+constexpr double kMaxTiltRad = 1;                           // hardware, FixStand and RL: more tilt than this is a fault
 constexpr int kMaxRejectStreak = 3;                         // this many invalid LowStates in a row are a fault
 constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose; RL is possible afterwards
 constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
 constexpr std::int64_t kCommandTimeoutNs = 30 * kMs;        // an RL command is not sent if its robot state is older
-constexpr std::int64_t kFirstCommandTimeoutNs = 20 * kMs;   // the first RL command must be sent this soon after RL entry
 constexpr std::int64_t kForeignQuietNs = 500 * kMs;         // arming: no foreign LowCmd for this long
 
 const char* to_string(Mode mode) {
@@ -27,10 +26,9 @@ const char* to_string(Mode mode) {
   return "?";
 }
 
-// ------------------------------------------------------------------------------------------------- the two decisions
+// ------------------------------------------------------------------------------------------------------- one cycle
 
 void Fsm::update(const FsmInput& input) {
-  armed_now_ = false;
   command_state_ns_ = input.robot.received_ns;
 
   if (mode_ == Mode::Idle) {  // nothing is being sent, so there is nothing to protect yet
@@ -50,26 +48,22 @@ void Fsm::update(const FsmInput& input) {
   }
 }
 
-void Fsm::recheck(const FsmInput& input) {
-  const Fault fault = first_fault(input);
-  const bool healthy = fault.reaction == Reaction::None;
-  if (!healthy && armed_now_) {  // nothing has been sent yet: as if arm had never been pressed
-    mode_ = Mode::Idle;
-    events_.clear();
-    refuse("arm: " + fault.reason);
-    finished_ = input.requests.exit;
-    return;
-  }
-  if (!healthy) react(fault, input.now_ns);
+void Fsm::policy_fault(const std::string& reason) { go(Mode::Passive, "policy fault: " + reason); }
 
-  // The thread can still be held up between this decision and the write. So the decision ends when the first of the
-  // things it relies on is over its limit. The age of the robot state does not matter for the damping after a fault.
-  std::int64_t expires = kNeverExpires;
-  if (healthy) expires = input.robot.received_ns + kStateTimeoutNs;
-  if (mode_ == Mode::RL) expires = std::min(expires, target_expires_ns());
-  if (exiting_) expires = std::min(expires, exit_start_ns_ + kExitDampingNs);
-  if (config_.hardware) expires = std::min(expires, input.authority.checked_ns + kAuthorityMaxAgeNs);
-  decision_expires_ns_ = expires;
+bool Fsm::may_publish(const FsmInput& newest) {
+  if (!authority_problem(newest).empty()) return false;  // not even damping
+  if (mode_ == Mode::Passive) return true;               // damping is right whatever the robot or the operator does
+
+  if (newest.requests.stop || newest.requests.exit || newest.robot.stop_chord) return false;
+  if (newest.now_ns - newest.robot.received_ns > kStateTimeoutNs) return false;
+
+  // The policy step took too long. The next update() cannot see this, because it starts from a new robot state. So the
+  // reaction has to come from here, unlike for the reasons above.
+  if (mode_ == Mode::RL && newest.now_ns - command_state_ns_ > kCommandTimeoutNs) {
+    policy_fault("command older than 30 ms");
+    return false;
+  }
+  return true;
 }
 
 // ------------------------------------------------------------------------------------------------------------ faults
@@ -78,11 +72,9 @@ void Fsm::recheck(const FsmInput& input) {
 // and an exit must not be held up by anything else. All later faults lead to damping, so their order only decides
 // which reason is reported.
 Fsm::Fault Fsm::first_fault(const FsmInput& input) const {
-  // 1. Another program commands the motors. Compared with the time at arming, not by age: one message is enough.
-  if (input.last_foreign_ns != foreign_at_arming_ns_) return {Reaction::Silence, "another LowCmd publisher"};
-  if (!motion_service_released(input) || input.authority.last_not_released_ns != not_released_at_arming_ns_) {
-    return {Reaction::Silence, "motion service not confirmed released"};
-  }
+  // 1. This program is no longer the only one that commands the motors.
+  const std::string rival = authority_problem(input);
+  if (!rival.empty()) return {Reaction::Silence, rival};
 
   // 2. Exit. Once begun, the damping goes on whatever the robot state is.
   if (input.requests.exit || exiting_) return {Reaction::Exit, "exit"};
@@ -91,19 +83,11 @@ Fsm::Fault Fsm::first_fault(const FsmInput& input) const {
   const std::string problem = state_problem(input);
   if (!problem.empty()) return {Reaction::Damp, "LowState: " + problem};
 
-  // 4. The policy failed, or its target comes from a robot state that is too old.
-  if (mode_ == Mode::RL) {
-    if (!input.policy_error.empty()) return {Reaction::Damp, "policy error: " + input.policy_error};
-    if (input.now_ns > target_expires_ns()) {
-      return {Reaction::Damp, first_command_pending_ ? "first policy target too late" : "stale policy target"};
-    }
-  }
-
-  // 5. The robot is falling. Passive stays possible in any orientation.
+  // 4. The robot is falling. Passive stays possible in any orientation.
   const bool active = mode_ == Mode::FixStand || mode_ == Mode::RL;
-  if (active && tilt(input.robot.state.quaternion) > kMaxTiltRad) return {Reaction::Damp, "bad orientation"};
+  if (active && tilted_too_far(input.robot.state)) return {Reaction::Damp, "bad orientation"};
 
-  // 6. The operator's stop.
+  // 5. The operator's stop.
   if (input.requests.stop || input.robot.stop_chord) return {Reaction::Damp, "user stop"};
   return {};
 }
@@ -135,6 +119,16 @@ void Fsm::react(const Fault& fault, std::int64_t now_ns) {
   }
 }
 
+// Both are compared with the times at arming, not by age: one foreign command, or one answer other than "released", is
+// enough, even if it was over before anybody looked.
+std::string Fsm::authority_problem(const FsmInput& input) const {
+  if (input.last_foreign_ns != foreign_at_arming_ns_) return "another LowCmd publisher";
+  if (!motion_service_released(input) || input.authority.last_not_released_ns != not_released_at_arming_ns_) {
+    return "motion service not confirmed released";
+  }
+  return "";
+}
+
 std::string Fsm::state_problem(const FsmInput& input) const {
   const StateSnapshot& robot = input.robot;
   if (robot.wrong_mode) return "wrong mode_machine or mode_pr";
@@ -151,9 +145,10 @@ bool Fsm::motion_service_released(const FsmInput& input) const {
   return input.authority.released() && input.now_ns - input.authority.checked_ns <= kAuthorityMaxAgeNs;
 }
 
-std::int64_t Fsm::target_expires_ns() const {
-  const std::int64_t expires = command_state_ns_ + kCommandTimeoutNs;
-  return first_command_pending_ ? std::min(expires, mode_start_ns_ + kFirstCommandTimeoutNs) : expires;
+// Simulation has no limit: a policy for falling or getting up must be able to work there in any orientation. The robot
+// keeps it until other protection (emergency stop, support) has been verified.
+bool Fsm::tilted_too_far(const RobotState& state) const {
+  return config_.hardware && tilt(state.quaternion) > kMaxTiltRad;
 }
 
 // ------------------------------------------------------------------------------------------------ operator's requests
@@ -171,7 +166,7 @@ void Fsm::operator_requests(const FsmInput& input) {
 
     case Mode::Passive:
       if (requests.fixstand) {
-        if (tilt(input.robot.state.quaternion) > kMaxTiltRad) return refuse("FixStand: bad orientation");
+        if (tilted_too_far(input.robot.state)) return refuse("FixStand: bad orientation");
         fixstand_start_q_ = input.robot.state.q;  // start where the joints are, so that the command does not jump
         mode_start_ns_ = input.now_ns;
         go(Mode::FixStand, "user");
@@ -183,8 +178,6 @@ void Fsm::operator_requests(const FsmInput& input) {
     case Mode::FixStand:
       if (requests.rl) {
         if (input.now_ns - mode_start_ns_ < kFixStandDurationNs) return refuse("RL: FixStand not finished");
-        mode_start_ns_ = input.now_ns;
-        first_command_pending_ = true;
         go(Mode::RL, "user");
       }
       break;
@@ -207,7 +200,6 @@ void Fsm::try_to_arm(const FsmInput& input) {
   }
   foreign_at_arming_ns_ = input.last_foreign_ns;
   not_released_at_arming_ns_ = input.authority.last_not_released_ns;
-  armed_now_ = true;
   go(Mode::Passive, "armed");
 }
 

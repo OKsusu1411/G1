@@ -83,22 +83,17 @@ int main() {
   requests = input.take_requests();
   CHECK(!requests.arm && !requests.fixstand && !requests.rl);
 
-  // the second read of a cycle leaves activations for the next cycle ...
-  input.handle_key('r');
-  requests = input.take_stop(false);
-  CHECK(!requests.rl && !requests.stop);
-  CHECK(input.take_requests().rl);
-  // ... unless it finds a stop: then they are gone
-  input.handle_key('r');
-  input.handle_key(' ');
-  requests = input.take_stop(false);
-  CHECK(requests.stop && !requests.rl);
-  requests = input.take_requests();
-  CHECK(!requests.rl && !requests.stop);
+  // a look before sending shows everything and takes nothing
   input.handle_key('f');
-  input.take_stop(true);  // the stop of the remote has the same effect
-  CHECK(!input.take_requests().fixstand);
+  input.handle_key(' ');
   input.request_exit();
-  CHECK(input.take_stop(false).exit && !input.take_requests().exit);
+  for (int i = 0; i < 2; ++i) {
+    requests = input.peek_requests();
+    CHECK(requests.fixstand && requests.stop && requests.exit);
+  }
+  requests = input.take_requests();
+  CHECK(requests.fixstand && requests.stop && requests.exit);
+  requests = input.peek_requests();
+  CHECK(!requests.fixstand && !requests.stop && !requests.exit);
   return test_result("test_operator");
 }

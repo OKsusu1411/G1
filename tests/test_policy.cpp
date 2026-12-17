@@ -61,7 +61,7 @@ int main() {
     action[22] = NAN;
     return action;
   });
-  CHECK_REFUSED(not_finite.step(upright, {}), "non-finite action");
+  CHECK_REFUSED(not_finite.step(upright, {}), "non-finite joint target");
   Config odd = config;
   odd.gait_phase_period_s = 1.005;
   CHECK_REFUSED(ObservationBuilder(odd), "whole number");

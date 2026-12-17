@@ -1,4 +1,5 @@
-// The state machine with artificial time: every transition, every fault, their priority, and the second check.
+// The state machine with artificial time: every transition, every fault, their priority, and the check before
+// sending.
 #include <cmath>
 #include <functional>
 #include <string>
@@ -34,17 +35,19 @@ struct Bench {
     if (hardware) input.authority = {now - 100 * kMs, true, ""};
     return input;
   }
-  // One whole cycle: first decision, `work` (policy step), second decision.
+  // One whole cycle: update, `work` (policy step), check before sending. `second` changes the inputs of that check.
+  // An event that the check finds is still there in the next cycle, as with the real readers.
   void cycle(const Change& first = {}, const Change& second = {}, std::int64_t work = kMs) {
     now += 10 * kMs;
     FsmInput input = healthy();
     if (first) first(input);
     fsm.update(input);
     now += work;
+    sent = false;
     if (fsm.publishing()) {
       input = healthy();
       if (second) second(input);
-      fsm.recheck(input);
+      sent = fsm.may_publish(input);
     }
     now -= work;
     for (const auto& event : fsm.take_events()) events += event + "\n";
@@ -64,14 +67,14 @@ struct Bench {
   void to_rl() {
     request_rl();
     CHECK(fsm.mode() == Mode::RL);
-    fsm.command_sent();
     cycle();
-    CHECK(fsm.mode() == Mode::RL );
+    CHECK(fsm.mode() == Mode::RL && sent);
     events.clear();
   }
 
   Fsm fsm;
   bool hardware;
+  bool sent = false;  // the command of the last cycle was allowed to leave
   std::int64_t now = 10'000 * kMs;
   std::string events;
 };
@@ -82,22 +85,30 @@ void tip_over(FsmInput& input, double angle) {
   input.robot.state.quaternion = {static_cast<float>(std::cos(angle / 2)), static_cast<float>(std::sin(angle / 2)), 0, 0};
 }
 
-// The fault ends RL, whichever of the two reads sees it.
+// The fault ends RL in the cycle that reads it.
 void fault_in_rl(const Change& fault, Mode expected, const std::string& reason) {
-  for (bool in_second_read : {false, true}) {
-    Bench bench(true);
-    bench.to_rl();
-    in_second_read ? bench.cycle({}, fault) : bench.cycle(fault);
-    CHECK(bench.fsm.mode() == expected);
-    if (!bench.saw(reason)) std::printf("events: %s", bench.events.c_str());
-    CHECK(bench.saw(reason));
-    CHECK(bench.fsm.finished() == (expected == Mode::Silent));
-  }
+  Bench bench(true);
+  bench.to_rl();
+  bench.cycle(fault);
+  CHECK(bench.fsm.mode() == expected);
+  if (!bench.saw(reason)) std::printf("events: %s", bench.events.c_str());
+  CHECK(bench.saw(reason));
+  CHECK(bench.fsm.finished() == (expected == Mode::Silent));
 }
 
-void refused_arming(const Change& first, const Change& second, const std::string& reason) {
+// It appears during the policy step: the command is held back, and the next cycle reacts.
+void held_back_in_rl(const Change& fault, Mode expected) {
   Bench bench(true);
-  bench.cycle([&](auto& i) { i.requests.arm = true; if (first) first(i); }, second);
+  bench.to_rl();
+  bench.cycle({}, fault);
+  CHECK(!bench.sent && bench.fsm.mode() == Mode::RL && bench.events.empty());
+  bench.cycle(fault);
+  CHECK(bench.fsm.mode() == expected);
+}
+
+void refused_arming(const Change& first, const std::string& reason) {
+  Bench bench(true);
+  bench.cycle([&](auto& i) { i.requests.arm = true; first(i); });
   CHECK(bench.fsm.mode() == Mode::Idle && !bench.fsm.publishing());
   if (!bench.saw(reason)) std::printf("events: %s", bench.events.c_str());
   CHECK(bench.saw(reason));
@@ -150,16 +161,15 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("RL -> Passive: user stop"));
     bench.cycle([](auto& i) { i.requests.exit = true; });
     CHECK(bench.saw("exit requested: damping, then stop") && bench.fsm.mode() == Mode::Passive);
-    const std::int64_t end = bench.now + 2000 * kMs;
     for (int k = 0; k < 199; ++k) bench.cycle([](auto& i) { i.requests.fixstand = true; i.robot.received_ns = 1; });
     CHECK(bench.fsm.mode() == Mode::Passive && !bench.fsm.finished());  // nothing interrupts the damping
-    CHECK(bench.fsm.decision_expires_ns() == end);  // no damping after the two seconds
+    CHECK(bench.sent);
     bench.cycle();
     CHECK(bench.fsm.finished() && bench.fsm.mode() == Mode::Silent && !bench.fsm.lost_authority());
     CHECK(bench.saw("exit sequence complete; publishing stopped"));
   }
 
-  // ---- Faults in RL, found by the first or the second read
+  // ---- Faults in RL
   fault_in_rl([](auto& i) { i.last_foreign_ns = i.now_ns - kMs; }, Mode::Silent, "another LowCmd publisher");
   fault_in_rl([](auto& i) { i.last_foreign_ns = 1; }, Mode::Silent, "another LowCmd publisher");  // however old
   fault_in_rl([](auto& i) { i.authority.active_mode = "ai"; }, Mode::Silent, "motion service");
@@ -176,6 +186,44 @@ int main() {
 
   fault_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent, "motion service");  // over already
 
+  // ---- The check before sending: authority, stop, age of the state
+  held_back_in_rl([](auto& i) { i.last_foreign_ns = 1; }, Mode::Silent);
+  held_back_in_rl([](auto& i) { i.authority.active_mode = "ai"; }, Mode::Silent);
+  held_back_in_rl([](auto& i) { i.authority.answered = false; }, Mode::Silent);
+  held_back_in_rl([](auto& i) { i.authority.checked_ns = i.now_ns - 1001 * kMs; }, Mode::Silent);
+  held_back_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent);
+  held_back_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive);
+  held_back_in_rl([](auto& i) { i.requests.exit = true; }, Mode::Passive);
+  held_back_in_rl([](auto& i) { i.robot.stop_chord = true; }, Mode::Passive);
+  held_back_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive);
+  {  // the same for FixStand; damping is held back only without authority
+    const Change stop = [](auto& i) { i.requests.stop = true; };
+    const Change no_state = [](auto& i) { i.robot.received_ns = i.now_ns - 500 * kMs; };
+    const Change foreign = [](auto& i) { i.last_foreign_ns = i.now_ns; };
+    const Change not_released = [](auto& i) { i.authority.active_mode = "ai"; };
+    for (const Change& change : {stop, no_state, foreign, not_released}) {
+      Bench bench(true);
+      bench.to_fixstand();
+      CHECK(bench.sent);
+      bench.cycle({}, change);
+      CHECK(!bench.sent && bench.fsm.mode() == Mode::FixStand);
+    }
+    for (const Change& change : {stop, no_state}) {
+      Bench bench(true);
+      bench.to_passive();
+      bench.cycle(change, change);
+      CHECK(bench.sent && bench.fsm.mode() == Mode::Passive);
+    }
+    for (const Change& change : {foreign, not_released}) {
+      Bench bench(true);
+      bench.to_passive();
+      bench.cycle({}, change);
+      CHECK(!bench.sent);
+      bench.cycle(change);
+      CHECK(bench.fsm.mode() == Mode::Silent && !bench.sent);
+    }
+  }
+
   // ---- Just inside the limits nothing happens
   {
     Bench bench(true);
@@ -188,68 +236,51 @@ int main() {
       tip_over(i, 0.99);
     };
     bench.cycle(inside, inside);
-    CHECK(bench.fsm.mode() == Mode::RL && bench.events.empty());
+    CHECK(bench.fsm.mode() == Mode::RL && bench.events.empty() && bench.sent);
   }
 
-  // ---- The result of the policy step: failed, too old, too late after the entry
-  {
-    Bench bench;
+  // ---- Tilt: a limit of the hardware mode. Simulation has none, in FixStand, at its entry and in RL
+  for (bool hardware : {false, true}) {
+    const Change lying = [](auto& i) { tip_over(i, 1.6); };
+    Bench bench(hardware);
     bench.to_rl();
-    bench.cycle({}, [](auto& i) { i.policy_error = "broken"; });
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("policy error: broken"));
-  }
-  for (int age_ms : {29, 31}) {  // the state was 2 ms old at the start
-    Bench bench;
-    bench.to_rl();
-    bench.cycle({}, {}, (age_ms - 2) * kMs);
-    CHECK((bench.fsm.mode() == Mode::RL) == (age_ms == 29));
-    CHECK(bench.saw("stale policy target") == (age_ms == 31));
-  }
-  for (int work_ms : {19, 21}) {
-    Bench bench;
-    bench.request_rl(work_ms * kMs);
-    CHECK((bench.fsm.mode() == Mode::RL) == (work_ms == 19));
-    CHECK(bench.saw("first policy target too late") == (work_ms == 21));
-    CHECK(work_ms == 19 || bench.fsm.mode() == Mode::Passive);
-  }
-  for (bool first_write_fails : {false, true}) {  // the limit of 20 ms holds until a command has really left
-    Bench bench;
-    bench.request_rl();
-    if (!first_write_fails) bench.fsm.command_sent();
-    bench.cycle();
-    CHECK(bench.fsm.mode() == Mode::RL);
-    bench.cycle();  // 21 ms after the entry
-    CHECK((bench.fsm.mode() == Mode::RL) == !first_write_fails);
-  }
-  {
-    Bench bench;
-    bench.to_rl();
-    bench.cycle();
-    // until when the second check (1 ms later, state received 1 ms before the first) is valid
-    const std::int64_t received = bench.now + kMs - 2 * kMs;
-    CHECK(bench.fsm.decision_expires_ns() == received + 20 * kMs);
-    bench.cycle({}, {}, 25 * kMs);  // the target is computed from a state received at now - 2 ms
-    CHECK(bench.fsm.mode() == Mode::RL && bench.fsm.decision_expires_ns() == bench.now - 2 * kMs + 30 * kMs);
-    bench.cycle({}, [](auto& i) { i.requests.stop = true; });
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.decision_expires_ns() == kNeverExpires);
-  }
-  {
-    Bench bench(true);
-    bench.to_rl();
-    const auto old_answer = [](auto& i) { i.authority.checked_ns = i.now_ns - 995 * kMs; };
-    bench.cycle(old_answer, old_answer);
-    CHECK(bench.fsm.decision_expires_ns() == bench.now + kMs + 5 * kMs);
-    bench.cycle(old_answer, [&](auto& i) { old_answer(i); i.requests.stop = true; });
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.decision_expires_ns() == bench.now + kMs + 5 * kMs);
+    bench.cycle(lying, lying);
+    CHECK((bench.fsm.mode() == Mode::RL && bench.sent) == !hardware);
+    CHECK(bench.saw("bad orientation") == hardware);
+    Bench standing(hardware);
+    standing.to_passive();
+    standing.cycle([&](auto& i) { lying(i); i.requests.fixstand = true; }, lying);
+    CHECK((standing.fsm.mode() == Mode::FixStand) == !hardware);
+    standing.cycle(lying, lying);
+    CHECK((standing.fsm.mode() == Mode::FixStand) == !hardware);
   }
 
-  // ---- Several faults at once: authority, exit, state, policy, tilt, stop
+  // ---- The policy step: failed, or its command too old
+  {
+    Bench bench;
+    bench.to_rl();
+    bench.fsm.policy_fault("broken");
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.command(bench.now, {}).kd[0] == 3);
+    bench.cycle();
+    CHECK(bench.saw("RL -> Passive: policy fault: broken") && bench.fsm.mode() == Mode::Passive && bench.sent);
+  }
+  for (bool first_command : {true, false}) {  // one limit, also for the first command after the entry
+    for (int age_ms : {11, 21, 30, 31}) {     // the state was 2 ms old at the start
+      Bench bench;
+      first_command ? bench.request_rl((age_ms - 2) * kMs) : bench.to_rl();
+      if (!first_command) bench.cycle({}, {}, (age_ms - 2) * kMs);
+      CHECK(bench.sent == (age_ms <= 30));  // a missed deadline of 10 ms alone holds nothing back
+      CHECK(bench.fsm.mode() == (age_ms <= 30 ? Mode::RL : Mode::Passive));
+      CHECK(bench.saw("policy fault: command older than 30 ms") == (age_ms == 31));
+    }
+  }
+
+  // ---- Several faults at once: authority, exit, state, tilt, stop
   {
     const Change everything = [](auto& i) {
       i.last_foreign_ns = i.now_ns;
       i.requests.exit = i.requests.stop = true;
       i.robot.wrong_mode = true;
-      i.policy_error = "broken";
       tip_over(i, 2);
     };
     const auto without = [&](int removed) {
@@ -258,23 +289,16 @@ int main() {
         if (removed >= 1) i.last_foreign_ns = 0;
         if (removed >= 2) i.requests.exit = false;
         if (removed >= 3) i.robot.wrong_mode = false;
-        if (removed >= 4) i.policy_error.clear();
-        if (removed >= 5) tip_over(i, 0);
+        if (removed >= 4) tip_over(i, 0);
       };
     };
-    const char* order[] = {"authority lost", "RL -> Passive: exit", "LowState: ", "policy error", "bad orientation", "user stop"};
-    for (int removed = 0; removed < 6; ++removed) {
-      Bench bench;
+    const char* order[] = {"authority lost", "RL -> Passive: exit", "LowState: ", "bad orientation", "user stop"};
+    for (int removed = 0; removed < 5; ++removed) {
+      Bench bench(true);
       bench.to_rl();
-      bench.cycle({}, without(removed));
+      bench.cycle(without(removed));
       CHECK(bench.saw(order[removed]));
     }
-  }
-  {  // an exit found by the second read ends the damping at the same time as any other
-    Bench bench;
-    bench.to_rl();
-    bench.cycle({}, [](auto& i) { i.requests.exit = true; });
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.decision_expires_ns() == bench.now + kMs + 2000 * kMs);
   }
   {  // authority lost during the exit damping: silent at once
     Bench bench;
@@ -286,7 +310,7 @@ int main() {
 
   // ---- FixStand and Passive
   {
-    Bench bench;
+    Bench bench(true);
     bench.to_fixstand();
     bench.cycle([](auto& i) { tip_over(i, 1.01); });
     CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("FixStand -> Passive: bad orientation"));
@@ -299,42 +323,38 @@ int main() {
   }
 
   // ---- Arming
-  refused_arming([](auto& i) { i.robot.received_ns = 0; }, {}, "none received");
-  refused_arming([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, {}, "no valid message");
-  refused_arming([](auto& i) { i.robot.wrong_mode = true; }, {}, "wrong mode_machine");
-  refused_arming([](auto& i) { i.robot.stop_chord = true; }, {}, "stop is pressed");
-  refused_arming([](auto& i) { i.authority = {}; }, {}, "motion service not confirmed released");
-  refused_arming([](auto& i) { i.authority.active_mode = "ai"; }, {}, "motion service not confirmed released");
-  // ... and a fault that appears between the two reads takes the arming back before anything is sent
-  refused_arming({}, [](auto& i) { i.requests.stop = true; }, "refused: arm: user stop");
-  refused_arming({}, [](auto& i) { i.robot.wrong_mode = true; }, "refused: arm: LowState");
-  refused_arming({}, [](auto& i) { i.authority.answered = false; }, "refused: arm: motion service");
+  refused_arming([](auto& i) { i.robot.received_ns = 0; }, "none received");
+  refused_arming([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, "no valid message");
+  refused_arming([](auto& i) { i.robot.wrong_mode = true; }, "wrong mode_machine");
+  refused_arming([](auto& i) { i.robot.stop_chord = true; }, "stop is pressed");
+  refused_arming([](auto& i) { i.authority = {}; }, "motion service not confirmed released");
+  refused_arming([](auto& i) { i.authority.active_mode = "ai"; }, "motion service not confirmed released");
   {
     Bench bench;
     bench.cycle([](auto& i) { i.requests.arm = i.requests.stop = true; });
     CHECK(bench.fsm.mode() == Mode::Idle);  // stop wins
-    const std::int64_t recent = bench.now + 10 * kMs - 499 * kMs;  // the same one in both reads
-    bench.cycle([=](auto& i) { i.requests.arm = true; i.last_foreign_ns = recent; },
-                [=](auto& i) { i.last_foreign_ns = recent; });
+    const std::int64_t recent = bench.now + 10 * kMs - 499 * kMs;
+    bench.cycle([=](auto& i) { i.requests.arm = true; i.last_foreign_ns = recent; });
     CHECK(bench.fsm.mode() == Mode::Idle && bench.saw("refused: arm: another LowCmd publisher"));
     const std::int64_t foreign = bench.now - 600 * kMs;  // quiet for longer than 0.5 s
     const Change old = [=](auto& i) { i.last_foreign_ns = foreign; };
     bench.cycle([=](auto& i) { old(i); i.requests.arm = true; }, old);
-    CHECK(bench.fsm.mode() == Mode::Passive);
-    bench.cycle(old, [](auto& i) { i.last_foreign_ns = i.now_ns; });  // but a new one is a fault
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.sent);
+    bench.cycle([](auto& i) { i.last_foreign_ns = i.now_ns; });  // but a new one is a fault
     CHECK(bench.fsm.mode() == Mode::Silent);
   }
-  for (bool in_second_read : {false, true}) {  // exit before anything was sent: ends without damping
+  {  // exit before anything was sent: ends without damping
     Bench bench;
-    const Change exit = [](auto& i) { i.requests.exit = true; };
-    in_second_read ? bench.cycle([](auto& i) { i.requests.arm = true; }, exit) : bench.cycle(exit);
+    bench.cycle([](auto& i) { i.requests.exit = true; });
     CHECK(bench.fsm.finished() && !bench.fsm.publishing() && !bench.fsm.lost_authority());
   }
-
-  {  // exit and another fault at the same time while arming
+  {  // a foreign command right after the arming, before our first one: nothing is sent, the program ends
     Bench bench;
-    bench.cycle([](auto& i) { i.requests.arm = true; }, [](auto& i) { i.requests.exit = true; i.last_foreign_ns = i.now_ns; });
-    CHECK(bench.fsm.finished() && bench.fsm.mode() == Mode::Idle);
+    const Change foreign = [](auto& i) { i.last_foreign_ns = 5; };
+    bench.cycle([](auto& i) { i.requests.arm = true; }, foreign);
+    CHECK(!bench.sent);
+    bench.cycle(foreign);
+    CHECK(bench.fsm.mode() == Mode::Silent && bench.fsm.lost_authority());
   }
   return test_result("test_fsm");
 }
