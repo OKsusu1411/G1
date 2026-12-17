@@ -46,7 +46,7 @@ struct World {
   unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
   Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
-  Controller* controller = nullptr;  // the newest one
+  std::atomic<Controller*> controller{nullptr};  // the newest one; a test also uses it from a second thread
   std::thread robot, loop;
   std::atomic<bool> loop_ended{false};
 
@@ -81,14 +81,14 @@ struct World {
     const std::size_t before = damping_count();
     std::string refusal;
     try {
-      controller->start();
+      controller.load()->start();
     } catch (const std::runtime_error& error) {
       refusal = error.what();
     }
     CHECK(damping_count() == before);  // not one command during the start checks
     if (refusal.empty()) {
       loop = std::thread([this] {
-        controller->run();
+        controller.load()->run();
         loop_ended = true;
       });
       wait_ms(100);
@@ -189,7 +189,7 @@ void normal(World& world) {
   wait_ms(50);
   CHECK(world.last().damping());
   CHECK_NEAR(static_cast<double>(world.last().time_ns - exit_start) * 1e-9, 2.0, 0.05);  // damping for 2 s, then silence
-  CHECK(!world.controller->lost_authority());
+  CHECK(!world.controller.load()->lost_authority());
 }
 
 // Every reason to refuse the start, on the wire: no command at all. Afterwards a start works.
@@ -224,7 +224,7 @@ void start_checks(World& world) {
   refused_after_short_press({Button::Select}, "exit requested");
   std::thread signal([&] {
     wait_ms(1000);
-    world.controller->request_exit();  // Ctrl-C while the checks are running
+    world.controller.load()->request_exit();  // Ctrl-C while the checks are running
   });
   refused("exit requested");
   signal.join();
@@ -314,7 +314,7 @@ void foreign_command(World& world) {
   const std::int64_t sent = now_ns();
   world.foreign.Write(encode(zero));
   wait_ms(300);
-  CHECK(world.loop_ended && world.controller->lost_authority());
+  CHECK(world.loop_ended && world.controller.load()->lost_authority());
   CHECK(world.last().time_ns - sent < 15'000'000);  // silent within a cycle
 }
 
@@ -383,7 +383,7 @@ void gamepad(World& world) {
   wait_ms(1000);
   expect_velocity(0.75, 0);
   CHECK(world.last().policy());
-  world.controller->request_exit();
+  world.controller.load()->request_exit();
   wait_ms(50);
   CHECK(world.last().damping());
   for (int i = 0; i < 300 && !world.loop_ended; ++i) wait_ms(10);
@@ -441,7 +441,7 @@ int main(int argc, char** argv) {
   else if (blocked) blocked_output(world);
   else CHECK(false);
   dup2(original_output, STDOUT_FILENO);
-  if (world.loop_ended) std::printf("%s", world.controller->report().c_str());
+  if (world.loop_ended) std::printf("%s", world.controller.load()->report().c_str());
   std::printf("test_loopback %s: %d checks, %d failures\n", name.c_str(), g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);
 }
