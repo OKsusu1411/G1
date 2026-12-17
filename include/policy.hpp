@@ -56,16 +56,16 @@ class ObservationBuilder {
   std::vector<float> observation_;
 };
 
-// Compares the configuration with the export of the training environment that belongs to the policy: gains, default
-// pose, joint order, scales, rates, machine type. One text per difference; empty = they belong together.
-// Hardware mode starts only if it is empty.
-std::vector<std::string> differences_from_training(const Config& config);
+// Compares the configuration with the export of the training environment that belongs to the policy
+// (training_export_path): gains, default pose, joint order, scales, rates, observation sizes, machine type.
+// One text per difference; hardware mode starts only if there is none. Throws if the export is incomplete.
+std::vector<std::string> differences_from_training(const Config& config, const YAML::Node& training);
 
 // One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor throws if the file does not have the
-// SHA-256 written in the training export, or other tensor names, types or sizes.
+// SHA-256 written in the training export, or has other tensor names, types or sizes.
 class OnnxRunner {
  public:
-  explicit OnnxRunner(const Config& config);
+  OnnxRunner(const Config& config, const YAML::Node& training);
   Action run(const std::vector<float>& observation);
   const std::string& file_hash() const { return file_hash_; }
 

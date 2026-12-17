@@ -1,7 +1,5 @@
 #include "policy.hpp"
 
-#include <yaml-cpp/yaml.h>
-
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -17,8 +15,13 @@ constexpr const char* kInputName = "observations";
 constexpr const char* kOutputName = "actions";
 constexpr double kHipPitchEffort = 139;  // [N m] machine type 10; type 4 has the weaker hip pitch gear with 88
 
-// Both agents: current frame and history, each with 11 common entries and q, dq, previous action of every joint.
-int observation_size(const Config& config) { return (1 + config.history_length) * (2 * 11 + 3 * kJoints); }
+// One agent: current frame and history, each with 11 common entries and q, dq, previous action of its joints.
+int observation_size(const Config& config, const std::vector<int>& joints) {
+  return (1 + config.history_length) * (11 + 3 * static_cast<int>(joints.size()));
+}
+int observation_size(const Config& config) {
+  return observation_size(config, config.arm_joint_order) + observation_size(config, config.leg_joint_order);
+}
 
 }  // namespace
 
@@ -78,10 +81,10 @@ const std::vector<float>& ObservationBuilder::step(const RobotState& state, cons
 
 // ---------------------------------------------------------------------------------------- comparison with the training
 
-std::vector<std::string> differences_from_training(const Config& config) {
+std::vector<std::string> differences_from_training(const Config& config, const YAML::Node& training) {
   std::vector<std::string> found;
-  const auto compare = [&](const std::string& name, const auto& ours, const auto& training) {
-    if (!(ours == training)) found.push_back(name);
+  const auto compare = [&](const std::string& name, const auto& ours, const auto& trained) {
+    if (!(ours == trained)) found.push_back(name);
   };
   const auto names = [](const std::vector<int>& joints) {
     std::vector<std::string> list;
@@ -93,25 +96,35 @@ std::vector<std::string> differences_from_training(const Config& config) {
     return std::array<double, 2>{node[0].as<double>(), node[1].as<double>()};
   };
   try {
-    const YAML::Node training = YAML::LoadFile(config.training_export_path);  // JSON is valid YAML
     compare("control_frequency_hz", 1 / config.control_frequency_hz, training["timing"]["step_dt"].as<double>());
     compare("arm_joint_order", names(config.arm_joint_order), list(training["joints"]["arm_names"]));
     compare("leg_joint_order", names(config.leg_joint_order), list(training["joints"]["leg_names"]));
 
     const YAML::Node actuator = training["actuator"];  // arrays in the joint order of the training environment
     const auto order = list(training["joints"]["articulation_names"]);
+    compare("number of joints", order.size(), kJointNames.size());
     for (int i = 0; i < kJoints; ++i) {
       const std::string joint = kJointNames[i];
       const auto k = static_cast<std::size_t>(std::find(order.begin(), order.end(), joint) - order.begin());
+      if (k == order.size()) {
+        found.push_back(joint + " is not in the training");
+        continue;
+      }
       compare("default_joint_pos of " + joint, config.default_joint_pos[i], actuator["default_joint_pos"][k].as<float>());
       compare("joint_stiffness of " + joint, config.joint_stiffness[i], actuator["stiffness"][k].as<float>());
       compare("joint_damping of " + joint, config.joint_damping[i], actuator["damping"][k].as<float>());
+      const auto limits = range(actuator["pos_limits"][k]);
+      if (!(config.default_joint_pos[i] >= limits[0] && config.default_joint_pos[i] <= limits[1])) {
+        found.push_back("default_joint_pos of " + joint + " is outside the position limits of the training");
+      }
       if (joint == "left_hip_pitch_joint" || joint == "right_hip_pitch_joint") {
         compare("machine type (effort limit of " + joint + ")", kHipPitchEffort, actuator["effort_limit"][k].as<double>());
       }
     }
 
     const YAML::Node policy = training["policy_cfg"];
+    compare("observation size, arm", observation_size(config, config.arm_joint_order), policy["observation_space"]["arm"].as<int>());
+    compare("observation size, leg", observation_size(config, config.leg_joint_order), policy["observation_space"]["leg"].as<int>());
     compare("history_length", config.history_length, policy["history_length"].as<int>());
     compare("action_scale, arm", config.action_scale, policy["action_scale_factor"]["arm"].as<double>());
     compare("action_scale, leg", config.action_scale, policy["action_scale_factor"]["leg"].as<double>());
@@ -120,7 +133,7 @@ std::vector<std::string> differences_from_training(const Config& config) {
     compare("vy_range", config.vy_range, range(policy["command_ranges"]["lin_vel_y"]));
     compare("wz_range", config.wz_range, range(policy["command_ranges"]["ang_vel_z"]));
   } catch (const YAML::Exception& error) {
-    found.push_back("training export " + config.training_export_path + " cannot be used: " + error.what());
+    throw std::runtime_error("training export " + config.training_export_path + " cannot be used: " + error.what());
   }
   return found;
 }
@@ -141,17 +154,14 @@ void check_tensor(const Ort::TypeInfo& info, std::int64_t size, const std::strin
 }
 }  // namespace
 
-OnnxRunner::OnnxRunner(const Config& config) : observation_size_(observation_size(config)) {
+OnnxRunner::OnnxRunner(const Config& config, const YAML::Node& training)
+    : observation_size_(observation_size(config)) {
   // The hash is taken from the same bytes that are loaded, so the file cannot change in between.
   std::ifstream file(config.policy_path, std::ios::binary);
   if (!file) throw std::runtime_error("onnx: cannot read " + config.policy_path);
   const std::string bytes(std::istreambuf_iterator<char>(file), {});
   file_hash_ = sha256(bytes);
-  std::string trained = "unknown";
-  try {
-    trained = YAML::LoadFile(config.training_export_path)["onnx"]["sha256"].as<std::string>();
-  } catch (const YAML::Exception&) {  // no usable export: refused below
-  }
+  const auto trained = load_setting<std::string>(training["onnx"], "sha256");
   if (file_hash_ != trained) {
     throw std::runtime_error("onnx: sha256 of " + config.policy_path + " is " + file_hash_ + ", in the training export " + trained);
   }

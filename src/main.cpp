@@ -23,7 +23,8 @@ g1::OperatorInput* operator_input = nullptr;  // for the signal handler; set bef
 // Exit codes: 0 finished as requested, 1 error, 2 wrong command line, 3 authority over the motors lost.
 int run(const g1::Options& options) {
   const g1::Config config = g1::load_config(options.config);
-  const auto differences = g1::differences_from_training(config);
+  const YAML::Node training = g1::load_yaml(config.training_export_path);  // JSON is valid YAML
+  const auto differences = g1::differences_from_training(config, training);
   for (const auto& difference : differences) {
     std::printf("g1_ctrl: configuration differs from the training of the policy: %s\n", difference.c_str());
   }
@@ -31,7 +32,7 @@ int run(const g1::Options& options) {
     std::printf("g1_ctrl: hardware mode refused\n");
     return 1;
   }
-  g1::OnnxRunner onnx(config);  // refuses a file that is not the one of the training export
+  g1::OnnxRunner onnx(config, training);  // refuses a file that is not the one of the training export
   auto& input = *new g1::OperatorInput(config, options.velocity);
 
   g1::ControllerOptions controller_options;

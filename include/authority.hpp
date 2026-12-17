@@ -10,6 +10,8 @@
 
 namespace g1 {
 
+inline constexpr std::int64_t kAuthorityMaxAgeNs = 1'000'000'000;  // an older answer does not count. Reviewed value
+
 struct AuthorityStatus {
   std::int64_t checked_ns = 0;  // time of the last answer or failure; 0 = never asked
   bool answered = false;        // the service answered

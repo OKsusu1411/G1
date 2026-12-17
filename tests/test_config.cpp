@@ -22,8 +22,13 @@ Config with(const std::string& from, const std::string& to) {
   return g1::load_config(path);
 }
 
-bool reported(const Config& config, const std::string& what) {
-  const auto found = g1::differences_from_training(config);
+// The export of the training with one text replaced.
+YAML::Node export_with(const std::string& from, const std::string& to) {
+  return YAML::Load(replaced(read_file(SOURCE_DIR "/config/training/agent_92000_mode10.json"), from, to));
+}
+
+bool reported(const Config& config, const YAML::Node& training, const std::string& what) {
+  const auto found = g1::differences_from_training(config, training);
   return std::any_of(found.begin(), found.end(), [&](const auto& text) { return text.find(what) != std::string::npos; });
 }
 
@@ -37,7 +42,8 @@ int main() {
   CHECK(config.leg_joint_order[0] == 0 && config.leg_joint_order[1] == 6);  // left, right alternate
 
   // Every value equals the export of the training.
-  for (const auto& difference : g1::differences_from_training(config)) {
+  const YAML::Node training = g1::load_yaml(config.training_export_path);
+  for (const auto& difference : g1::differences_from_training(config, training)) {
     std::printf("difference: %s\n", difference.c_str());
     CHECK(false);
   }
@@ -52,10 +58,12 @@ int main() {
     CHECK_REFUSED(with("\n" + key + ":", "\nx_" + key + ":"), key + " is missing");
   }
   CHECK_REFUSED(with("history_length: 5", "history_length: 5.5"), "history_length is missing or has the wrong type");
-  CHECK_REFUSED(with("history_length: 5", "history_length: 0"), "history_length must be > 0");
+  CHECK_REFUSED(with("history_length: 5", "history_length: 0"), "history_length must be 1 to 100");
+  CHECK_REFUSED(with("history_length: 5", "history_length: 2147483647"), "history_length must be 1 to 100");
   CHECK_REFUSED(with("action_scale: 0.5", "action_scale: half"), "action_scale is missing or has the wrong type");
   CHECK_REFUSED(with("action_scale: 0.5", "action_scale: .nan"), "action_scale must be > 0");
   CHECK_REFUSED(with("gait_phase_period_s: 1.0", "gait_phase_period_s: .inf"), "gait_phase_period_s must be > 0");
+  CHECK_REFUSED(with("gait_phase_period_s: 1.0", "gait_phase_period_s: .nan"), "gait_phase_period_s must be > 0");
   CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, 0.2182, 0.0, 1.309,"), "default_joint_pos must have 23");
   CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, .nan, 0.0, 1.309, 0.0,"), "default_joint_pos is not finite");
   CHECK_REFUSED(with("99.09843, 99.09843, 40.179237,", "99.09843, -99.09843, 40.179237,"), "must be > 0");
@@ -68,34 +76,45 @@ int main() {
 
   // Valid files that do not belong to this policy.
   Config odd = with("99.09843, 99.09843, 40.179237,", "40.179237, 99.09843, 40.179237,");  // gains of machine type 4
-  odd.training_export_path = config.training_export_path;  // the changed copy is in another folder
-  CHECK(reported(odd, "joint_stiffness of left_hip_pitch_joint") && reported(odd, "joint_stiffness of right_hip_pitch_joint"));
+  CHECK(reported(odd, training, "joint_stiffness of left_hip_pitch_joint") && reported(odd, training, "joint_stiffness of right_hip_pitch_joint"));
   odd = config;
   odd.joint_damping[22] = std::nextafter(odd.joint_damping[22], 1.0F);
-  CHECK(reported(odd, "joint_damping of right_wrist_roll_joint"));
+  CHECK(reported(odd, training, "joint_damping of right_wrist_roll_joint"));
   odd = config;
   std::swap(odd.default_joint_pos[14], odd.default_joint_pos[19]);  // left and right exchanged
-  CHECK(reported(odd, "default_joint_pos of left_shoulder_roll_joint"));
+  CHECK(reported(odd, training, "default_joint_pos of left_shoulder_roll_joint"));
   odd = config;
   std::swap(odd.leg_joint_order[0], odd.leg_joint_order[1]);
-  CHECK(reported(odd, "leg_joint_order"));
+  CHECK(reported(odd, training, "leg_joint_order"));
   odd = config;
   odd.history_length = 4;
-  CHECK(reported(odd, "history_length"));
+  CHECK(reported(odd, training, "history_length"));
   odd = config;
   odd.action_scale = 0.25;
-  CHECK(reported(odd, "action_scale"));
+  CHECK(reported(odd, training, "action_scale"));
   odd = config;
   odd.gait_phase_period_s = 0.5;
-  CHECK(reported(odd, "gait_phase_period_s"));
+  CHECK(reported(odd, training, "gait_phase_period_s"));
   odd = config;
   odd.vx_range[1] = 2;
-  CHECK(reported(odd, "vx_range"));
+  CHECK(reported(odd, training, "vx_range"));
+
+  // Exports that are incomplete or of another policy.
+  CHECK_REFUSED(g1::load_yaml("/nonexistent.json"), "cannot read");
+  CHECK_REFUSED(g1::differences_from_training(config, export_with("\"stiffness\"", "\"x\"")), "cannot be used");
+  CHECK(reported(config, export_with("139.0", "88.0"), "machine type"));
+  CHECK(reported(config, export_with("\"arm\": 264", "\"arm\": 282"), "observation size, arm"));
+  CHECK(reported(config, export_with("\"leg\": 282", "\"leg\": 264"), "observation size, leg"));
+  YAML::Node changed = g1::load_yaml(config.training_export_path);
+  changed["joints"]["articulation_names"][22] = "another_joint";
+  CHECK(reported(config, changed, "is not in the training"));
+  changed = g1::load_yaml(config.training_export_path);
+  changed["joints"]["articulation_names"].push_back("another_joint");
+  CHECK(reported(config, changed, "number of joints"));
   odd = config;
-  odd.training_export_path = "/nonexistent.json";
-  CHECK(reported(odd, "cannot be used"));
-  odd.training_export_path = write_file("g1_test_export.json", replaced(read_file(config.training_export_path), "139.0", "88.0"));
-  CHECK(reported(odd, "machine type"));  // the export of a policy for the other machine type
-  std::filesystem::remove(odd.training_export_path);
+  odd.default_joint_pos[0] = -3;  // the same in both, but the joint cannot go there
+  changed = g1::load_yaml(config.training_export_path);
+  changed["actuator"]["default_joint_pos"][0] = -3;
+  CHECK(g1::differences_from_training(odd, changed).size() == 1 && reported(odd, changed, "outside the position limits"));
   return test_result("test_config");
 }

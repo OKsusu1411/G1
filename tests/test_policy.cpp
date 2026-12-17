@@ -74,29 +74,27 @@ int main() {
 
   // ---- The policy file
   need_file(config.policy_path);
+  YAML::Node training = load_yaml(config.training_export_path);
   odd = config;
   odd.policy_path = "/nonexistent.onnx";
-  CHECK_REFUSED(OnnxRunner(odd), "cannot read");
-  odd = config;
-  odd.training_export_path = "/nonexistent.json";
-  CHECK_REFUSED(OnnxRunner(odd), "in the training export unknown");
+  CHECK_REFUSED(OnnxRunner(odd, training), "cannot read");
+  CHECK_REFUSED(OnnxRunner(config, YAML::Load("{onnx: {}}")), "sha256 is missing");
   odd = config;
   odd.history_length = 4;
-  CHECK_REFUSED(OnnxRunner(odd), "shape of input");
+  CHECK_REFUSED(OnnxRunner(odd, training), "shape of input");
   // The same network with another tensor name: refused because of its hash, and with a matching export because of the name.
   const std::string network = read_file(config.policy_path);
-  const std::string trained = read_file(config.training_export_path);
   for (const std::string name : {"observations", "actions"}) {
     const std::string renamed = replaced(network, name, std::string(name.size(), 'x'));
     odd = config;
     odd.policy_path = write_file("g1_test_policy.onnx", renamed);
-    CHECK_REFUSED(OnnxRunner(odd), "sha256");
-    odd.training_export_path = write_file("g1_test_policy.json", replaced(trained, sha256(network), sha256(renamed)));
-    CHECK_REFUSED(OnnxRunner(odd), name == "actions" ? "output name" : "input name");
+    CHECK_REFUSED(OnnxRunner(odd, training), "sha256");
+    training["onnx"]["sha256"] = sha256(renamed);
+    CHECK_REFUSED(OnnxRunner(odd, training), name == "actions" ? "output name" : "input name");
     std::filesystem::remove(odd.policy_path);
-    std::filesystem::remove(odd.training_export_path);
+    training["onnx"]["sha256"] = sha256(network);
   }
-  OnnxRunner onnx(config);
+  OnnxRunner onnx(config, training);
   CHECK_REFUSED(onnx.run(std::vector<float>(545)), "size mismatch");
 
   // ---- Recorded steps

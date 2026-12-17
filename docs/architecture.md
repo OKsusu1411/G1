@@ -35,7 +35,7 @@
 
 - Passive로 떨어진 뒤 자동으로 복귀하지 않습니다.
 - 전송은 `a`를 누르기 전에는 시작하지 않습니다. 이때 LowState가 유효하고, 최근 0.5초 동안 다른 LowCmd가 없고, 로봇 모드라면 자체 제어기가 해제된 상태여야 합니다.
-- 시한, 기울기, 감쇠 값은 검토를 거친 값이며 설정 파일이 아니라 코드에 있습니다(`fsm.cpp`, LowState 시한은 `io.hpp`, Passive 감쇠는 `joint_command.cpp`).
+- 시한, 기울기, 감쇠 값은 검토를 거친 값이며 설정 파일이 아니라 코드에 있습니다(`fsm.cpp`, LowState 시한은 `io.hpp`, 제어권 응답 시한은 `authority.hpp`, Passive 감쇠는 `joint_command.cpp`).
 - 목표 각도와 토크를 제한하지 않습니다.
 
 ## 한계

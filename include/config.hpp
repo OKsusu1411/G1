@@ -33,6 +33,14 @@ inline void require(bool ok, const std::string& what) {
   if (!ok) throw std::runtime_error("config: " + what);
 }
 
+inline YAML::Node load_yaml(const std::string& path) {
+  try {
+    return YAML::LoadFile(path);
+  } catch (const YAML::Exception& error) {
+    throw std::runtime_error("config: cannot read " + path + ": " + error.what());
+  }
+}
+
 template <class T>
 T load_setting(const YAML::Node& file, const std::string& key) {
   try {
@@ -53,12 +61,7 @@ void load_array(std::array<T, size>& values, const YAML::Node& file, const std::
 
 // Throws std::runtime_error that names the key. Whether the values belong to the policy is checked in policy.hpp.
 inline Config load_config(const std::string& path) {
-  YAML::Node file;
-  try {
-    file = YAML::LoadFile(path);
-  } catch (const YAML::Exception& error) {
-    throw std::runtime_error("config: cannot read " + path + ": " + error.what());
-  }
+  const YAML::Node file = load_yaml(path);
   Config config;
   config.control_frequency_hz = load_setting<double>(file, "control_frequency_hz");
   require(config.control_frequency_hz == 100, "control_frequency_hz must be 100, the rate of the policy");
@@ -91,11 +94,11 @@ inline Config load_config(const std::string& path) {
   config.leg_joint_order = load_order("leg_joint_order", 12);
 
   config.history_length = load_setting<int>(file, "history_length");
-  require(config.history_length > 0, "history_length must be > 0");
+  require(config.history_length > 0 && config.history_length <= 100, "history_length must be 1 to 100");
   config.action_scale = load_setting<double>(file, "action_scale");
   require(std::isfinite(config.action_scale) && config.action_scale > 0, "action_scale must be > 0");
   config.gait_phase_period_s = load_setting<double>(file, "gait_phase_period_s");
-  require(std::isfinite(config.gait_phase_period_s) && config.gait_phase_period_s > 0, "gait_phase_period_s must be > 0");
+  require(config.gait_phase_period_s > 0 && config.gait_phase_period_s <= 100, "gait_phase_period_s must be > 0 and <= 100");
   load_array(config.vx_range, file, "vx_range");
   load_array(config.vy_range, file, "vy_range");
   load_array(config.wz_range, file, "wz_range");

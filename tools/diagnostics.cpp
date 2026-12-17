@@ -109,7 +109,7 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
        static_cast<unsigned long long>(commands));
   if (!hardware) {
     line("info", "motion service", "not asked in simulation");
-  } else if (!service.answered || g1::now_ns() - service.checked_ns > 1'000'000'000) {
+  } else if (!service.answered || g1::now_ns() - service.checked_ns > g1::kAuthorityMaxAgeNs) {
     line(verdict(false), "motion service", "no answer");
   } else {
     line(verdict(service.active_mode.empty()), "motion service", "active mode: %s",

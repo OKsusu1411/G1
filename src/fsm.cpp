@@ -9,14 +9,14 @@
 namespace g1 {
 namespace {
 
-// Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs in io.hpp.
+// Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs (io.hpp) and
+// kAuthorityMaxAgeNs (authority.hpp).
 constexpr double kMaxTiltRad = 1;               // FixStand and RL: more than this from upright is a fault
 constexpr double kFixStandDurationS = 3;        // time to reach the default pose; RL is possible afterwards
 constexpr double kExitDampingS = 2;             // damping before the program ends
 constexpr double kCommandTimeoutS = 0.03;       // an RL command is not sent if the state behind it is older
 constexpr double kFirstCommandTimeoutS = 0.02;  // the first RL command must be sent this soon after RL entry
 constexpr std::int64_t kForeignQuietNs = 500'000'000;       // arming: no foreign LowCmd for this long
-constexpr std::int64_t kAuthorityMaxAgeNs = 1'000'000'000;  // the answer of the motion service must be this fresh
 constexpr int kMaxRejectStreak = 3;                         // this many invalid LowStates in a row are a fault
 
 std::int64_t to_ns(double seconds) { return static_cast<std::int64_t>(std::llround(seconds * 1e9)); }
