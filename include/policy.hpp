@@ -58,7 +58,7 @@ class ObservationBuilder {
 
 // Compares the configuration with the export of the training environment that belongs to the policy
 // (training_export_path): gains, default pose, joint order, scales, rates, observation sizes, machine type.
-// One text per difference; hardware mode starts only if there is none. Throws if the export is incomplete.
+// One text per difference; hardware mode starts only if there is none. Throws if the export is incomplete or of another robot.
 std::vector<std::string> differences_from_training(const Config& config, const YAML::Node& training);
 
 // One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor throws if the file does not have the

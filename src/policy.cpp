@@ -102,19 +102,18 @@ std::vector<std::string> differences_from_training(const Config& config, const Y
 
     const YAML::Node actuator = training["actuator"];  // arrays in the joint order of the training environment
     const auto order = list(training["joints"]["articulation_names"]);
-    compare("number of joints", order.size(), kJointNames.size());
     for (int i = 0; i < kJoints; ++i) {
       const std::string joint = kJointNames[i];
       const auto k = static_cast<std::size_t>(std::find(order.begin(), order.end(), joint) - order.begin());
-      if (k == order.size()) {
-        found.push_back(joint + " is not in the training");
-        continue;
+      if (order.size() != kJointNames.size() || k == order.size()) {
+        throw std::runtime_error("training export: the joints are not those of this robot");
       }
       compare("default_joint_pos of " + joint, config.default_joint_pos[i], actuator["default_joint_pos"][k].as<float>());
       compare("joint_stiffness of " + joint, config.joint_stiffness[i], actuator["stiffness"][k].as<float>());
       compare("joint_damping of " + joint, config.joint_damping[i], actuator["damping"][k].as<float>());
       const auto limits = range(actuator["pos_limits"][k]);
-      if (!(config.default_joint_pos[i] >= limits[0] && config.default_joint_pos[i] <= limits[1])) {
+      const bool finite = std::isfinite(limits[0]) && std::isfinite(limits[1]);
+      if (!(finite && config.default_joint_pos[i] >= limits[0] && config.default_joint_pos[i] <= limits[1])) {
         found.push_back("default_joint_pos of " + joint + " is outside the position limits of the training");
       }
       if (joint == "left_hip_pitch_joint" || joint == "right_hip_pitch_joint") {

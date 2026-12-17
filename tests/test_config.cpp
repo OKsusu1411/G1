@@ -107,14 +107,20 @@ int main() {
   CHECK(reported(config, export_with("\"leg\": 282", "\"leg\": 264"), "observation size, leg"));
   YAML::Node changed = g1::load_yaml(config.training_export_path);
   changed["joints"]["articulation_names"][22] = "another_joint";
-  CHECK(reported(config, changed, "is not in the training"));
+  CHECK_REFUSED(g1::differences_from_training(config, changed), "not those of this robot");
   changed = g1::load_yaml(config.training_export_path);
   changed["joints"]["articulation_names"].push_back("another_joint");
-  CHECK(reported(config, changed, "number of joints"));
+  CHECK_REFUSED(g1::differences_from_training(config, changed), "not those of this robot");
+  changed = g1::load_yaml(config.training_export_path);
+  changed["joints"]["articulation_names"] = std::vector<std::string>{};
+  changed.remove("actuator");
+  CHECK_REFUSED(g1::differences_from_training(config, changed), "not those of this robot");
   odd = config;
   odd.default_joint_pos[0] = -3;  // the same in both, but the joint cannot go there
   changed = g1::load_yaml(config.training_export_path);
   changed["actuator"]["default_joint_pos"][0] = -3;
   CHECK(g1::differences_from_training(odd, changed).size() == 1 && reported(odd, changed, "outside the position limits"));
+  changed["actuator"]["pos_limits"][0] = YAML::Load("[-.inf, .inf]");
+  CHECK(reported(odd, changed, "outside the position limits"));
   return test_result("test_config");
 }
