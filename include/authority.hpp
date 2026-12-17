@@ -3,6 +3,7 @@
 // CheckMode is used: this program never releases or selects a motion mode. The operator does that.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -21,11 +22,14 @@ class MotionServiceMonitor {
  public:
   void start();  // starts the thread, which runs until the process ends: the monitor must never be destroyed
   AuthorityStatus latest() const;
+  // AuthorityStatus::last_not_released_ns without waiting for a lock, for the check directly before a write.
+  std::int64_t last_not_released_ns() const { return last_not_released_ns_; }
 
  private:
   void poll();
   mutable std::mutex mutex_;
   AuthorityStatus latest_;
+  std::atomic<std::int64_t> last_not_released_ns_{0};
 };
 
 }  // namespace g1

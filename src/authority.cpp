@@ -38,8 +38,9 @@ void MotionServiceMonitor::poll() {
     }
     status.checked_ns = now_ns();
     {
+      if (!status.released()) last_not_released_ns_ = status.checked_ns;  // first: it must not wait for the lock
+      status.last_not_released_ns = last_not_released_ns_;
       const std::lock_guard<std::mutex> lock(mutex_);
-      status.last_not_released_ns = status.released() ? latest_.last_not_released_ns : status.checked_ns;
       latest_ = status;
     }
     next = std::max(next + std::chrono::milliseconds(500), std::chrono::steady_clock::now());

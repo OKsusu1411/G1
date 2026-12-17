@@ -100,7 +100,7 @@ void Controller::run_cycle() {
     if (!fsm_.publishing()) break;
     const auto still_valid = [&] {
       const bool same_answer =
-          !hardware_ || motion_service_.latest().last_not_released_ns == newest.authority.last_not_released_ns;
+          !hardware_ || motion_service_.last_not_released_ns() == newest.authority.last_not_released_ns;
       return same_answer && now_ns() <= fsm_.decision_expires_ns();
     };
     result = publisher_.publish(fsm_.command(newest.now_ns, policy_output.q_target), newest.last_foreign_ns, still_valid);
