@@ -2,10 +2,13 @@
 
 # --------------- Policy --------------- #
 history_buffer_size: 5
-policy_checkpoint_path: src/hello
+policy_checkpoint_path: checkpoint/agent_92000.onnx
 policy_device: cpu
+policy_period_ms: 20
+action_scale: 0.5
+publish_motor_commands: false
 log_csv_path: g1_log.csv
-network: lo               # lo: 127.0.0.1, 
+network: lo               # lo: 127.0.0.1,
 
 # --------------- Joint --------------- #  
 joint_names:
@@ -17,7 +20,7 @@ joint_names:
 - left_ankle_pitch_joint
 - left_ankle_roll_joint
 - right_hip_pitch_joint
-- right_hip_roll_join
+- right_hip_roll_joint
 - right_hip_yaw_joint
 - right_knee_joint
 - right_ankle_pitch_joint

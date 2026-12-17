@@ -1,6 +1,6 @@
 #include "io.hpp"
 
-#include <yaml-cpp/yaml.h>
+#include "yaml_handler.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -35,22 +35,22 @@ constexpr const char* button_columns[g1::gamepad_buttons] = {
     "a", "b", "x", "y", "up", "right", "down", "left",
 };
 
-// Read a required setting and reject missing, null or blank scalar values.
-template<typename T>
-void load_setting(T& buffer, const YAML::Node& config, const char* key) {
-  const YAML::Node node = config[key];
-  const bool missing = !node.IsDefined() || node.IsNull();
-  const bool blank = !missing && node.IsScalar() &&
-                     node.Scalar().find_first_not_of(" \t\r\n") == std::string::npos;
-  if (missing || blank) {
-    throw std::runtime_error(std::string("Expected a non-empty value for ") + key);
-  }
-  try {
-    buffer = node.as<T>();
-  } catch (const YAML::BadConversion& error) {
-    throw std::runtime_error(std::string("Invalid value for ") + key + ": " + error.what());
-  }
-}
+// // Read a required setting and reject missing, null or blank scalar values.
+// template<typename T>
+// void load_setting(T& buffer, const YAML::Node& config, const char* key) {
+//   const YAML::Node node = config[key];
+//   const bool missing = !node.IsDefined() || node.IsNull();
+//   const bool blank = !missing && node.IsScalar() &&
+//                      node.Scalar().find_first_not_of(" \t\r\n") == std::string::npos;
+//   if (missing || blank) {
+//     throw std::runtime_error(std::string("Expected a non-empty value for ") + key);
+//   }
+//   try {
+//     buffer = node.as<T>();
+//   } catch (const YAML::BadConversion& error) {
+//     throw std::runtime_error(std::string("Invalid value for ") + key + ": " + error.what());
+//   }
+// }
 
 // Write and flush one complete CSV line from the application buffer.
 void write_line(std::FILE* file, std::ostringstream& line) {

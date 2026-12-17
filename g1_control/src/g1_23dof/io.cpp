@@ -3,27 +3,18 @@
 
 #include <unitree/dds_wrapper/common/crc.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
 
 namespace {
 
-constexpr std::uint8_t command_mode_machine = 10;
+constexpr std::uint8_t mode_machine_23dof_mode10 = 10;
 constexpr std::chrono::milliseconds max_command_state_age(100);
 
 constexpr std::uint8_t mode_machine_23dof_rev1 = 4;
-constexpr std::uint8_t pitch_roll_mode = 0;
-
-// Map compact joint indices to SDK slots in PR mode.
-// Ankle pitch/roll slots are 4/5 on the left and 10/11 on the right.
-constexpr std::array<std::size_t, g1::joint_count> joint_slots = {
-    0, 1, 2, 3, 4, 5,
-    6, 7, 8, 9, 10, 11,
-    12,
-    15, 16, 17, 18, 19,
-    22, 23, 24, 25, 26,
-};
+constexpr std::uint8_t pitch_roll_mode = 0;           // 0: pr mode(joint space), 1: ab mode(motor space)  
 
 // Check the packet layout used by the existing gamepad header.
 static_assert(sizeof(RockerBtnDataStruct) == 40, "Expected a 40-byte remote packet");
@@ -80,6 +71,7 @@ bool g1::Io::update() {
       return false;
     }
     lowstate_ = latest_lowstate_;
+    lowstate_received_ = latest_lowstate_received_;
     has_new_lowstate_ = false;
   }
 
@@ -112,14 +104,15 @@ void g1::Io::read_motors() {
 // Pack finite pitch/roll feedback into the 23-joint snapshot.
 void g1::Io::read_joint_state() {
   has_joint_state_ = false;
+  // Execption handling
   if (lowstate_.mode_machine() != mode_machine_23dof_rev1 ||
       lowstate_.mode_pr() != pitch_roll_mode) {
     return;
   }
 
   g1::JointState state{};
-  for (std::size_t joint = 0; joint < joint_slots.size(); ++joint) {
-    const std::size_t slot = joint_slots[joint];
+  for (std::size_t joint = 0; joint < g1::joint_slots.size(); ++joint) {
+    const std::size_t slot = g1::joint_slots[joint];
     const float q = motors_.q[slot];
     const float dq = motors_.dq[slot];
     if (!std::isfinite(q) || !std::isfinite(dq)) {
@@ -218,31 +211,30 @@ const g1::TorsoImuData* g1::Io::get_torso_imu() const {
   return has_torso_imu_ ? &torso_imu_ : nullptr;
 }
 
-// Publish one validated G1 mode-10 command with the SDK CRC.
+// Publish a command tagged with the feedback used to compute it.
 bool g1::Io::write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command) {
-  if (!motor_commands_enabled_ || command.mode_machine() != command_mode_machine ||
-      command.mode_pr() > 1) {
+  const auto mode_machine = lowstate_.mode_machine();
+  if (!motor_commands_enabled_ || command.mode_pr() > 1 ||
+      (mode_machine != mode_machine_23dof_rev1 && mode_machine != mode_machine_23dof_mode10)) {
     return false;
   }
 
-  // Fill only the command fields for active G1 23DOF slots.
   unitree_hg::msg::dds_::LowCmd_ packet{};
-  packet.mode_machine() = command_mode_machine;
+  packet.mode_machine() = mode_machine;
   packet.mode_pr() = command.mode_pr();
   for (std::size_t index = 0; index < g1::motor_slots; ++index) {
-    const unitree_hg::msg::dds_::MotorCmd_& input = command.motor_cmd()[index];
+    const auto& input = command.motor_cmd()[index];
     if (input.mode() == 0) {
       continue;
     }
-    const bool active_slot = index <= 12 || (index >= 15 && index <= 19) ||
-                             (index >= 22 && index <= 26);
-    if (!active_slot || input.mode() != 1 || !std::isfinite(input.q()) ||
-        !std::isfinite(input.dq()) || !std::isfinite(input.tau()) ||
+    const auto slot = std::find(g1::joint_slots.begin(), g1::joint_slots.end(), index);
+    if (slot == g1::joint_slots.end() || input.mode() != 1 ||
+        !std::isfinite(input.q()) || !std::isfinite(input.dq()) || !std::isfinite(input.tau()) ||
         !std::isfinite(input.kp()) || !std::isfinite(input.kd())) {
       return false;
     }
 
-    unitree_hg::msg::dds_::MotorCmd_& motor = packet.motor_cmd()[index];
+    auto& motor = packet.motor_cmd()[index];
     motor.mode() = input.mode();
     motor.q() = input.q();
     motor.dq() = input.dq();
@@ -251,17 +243,16 @@ bool g1::Io::write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command) 
     motor.kd() = input.kd();
   }
 
-  // Compute the SDK checksum from aligned words, excluding the CRC field.
   static_assert(sizeof(packet) % sizeof(std::uint32_t) == 0, "Expected word-aligned LowCmd");
   std::array<std::uint32_t, sizeof(packet) / sizeof(std::uint32_t) - 1> words{};
   std::memcpy(words.data(), &packet, sizeof(packet) - sizeof(packet.crc()));
   packet.crc() = ::crc32_core(words.data(), static_cast<std::uint32_t>(words.size()));
 
-  // Check recent feedback immediately before writing the command.
   {
     std::lock_guard<std::mutex> lock(receive_mutex_);
-    if (latest_lowstate_.mode_machine() != command_mode_machine ||
-        std::chrono::steady_clock::now() - latest_lowstate_received_ >= max_command_state_age) {
+    if (std::chrono::steady_clock::now() - lowstate_received_ >= max_command_state_age ||
+        latest_lowstate_.mode_machine() != mode_machine ||
+        latest_lowstate_.mode_pr() != lowstate_.mode_pr()) {
       return false;
     }
   }

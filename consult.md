@@ -1,225 +1,57 @@
-# G1 23DOF 정책 제어 변경안
+# G1 정책 빌더 이식 변경안
 
 ## 결론
 
-`g1_control/src/g1_control.cpp`에 YAML → DDS 상태 수신 → ONNX 추론 → PD → DDS 명령 흐름을 추가합니다. `pd_control.hpp`와 `pd_control.cpp`에는 PD 공개 함수 하나를 둡니다. 기존 로거의 `g1_control` 타깃과 명령행을 보존하고, 새 소스는 `g1_policy` 타깃에서 빌드합니다. 현재 변경안은 검토용입니다.
+AISL-MuJoCo의 관측·action·ONNX 실행 흐름을 G1에 이식합니다. `g1_control.cpp`가 YAML을 한 번 읽고 전체 설정을 관측 빌더, ONNX 실행기, PD 함수와 IO에 전달합니다. 정책 관절 그룹과 관측 크기는 실행 시 YAML과 ONNX 모델에서 읽습니다. 제어 스레드는 `control_frequency_hz: 500`으로 실행하고 `policy_decimation: 5`에 따라 다섯 제어 틱마다 한 번 추론합니다. ONNX Runtime은 `policy_checkpoint_path`에서 모델을 직접 엽니다.
 
 ## 로직
 
-- `agent_92000.onnx`의 IR은 8, opset은 17입니다. `float32 observations[batch,546]` 한 개를 입력받아 그래프 내부에서 정규화한 뒤 `arm` 264개와 `leg` 282개로 분할합니다. 공유 네트워크를 거쳐 `arm` 11개, `leg` 12개를 이 순서로 이어 `float32 actions[batch,23]` 한 개를 반환합니다. 따라서 한 번만 추론하고, 입력은 `[arm 관측 264개 | leg 관측 282개]`로 채웁니다. [ONNX 파일](agent_92000.onnx)
-- 사용자가 제공한 학습 `find_joints()` 정규식을 현재 YAML에 적용했습니다. Isaac Lab의 기본 `preserve_order=False`는 매칭된 관절을 입력 목록 순서대로 반환합니다. `right_hip_roll_join`을 `right_hip_roll_joint`로 교정하면 `arm`은 YAML 인덱스 `12–22`(허리·팔), `leg`는 `0–11`(다리)입니다. ONNX `Concat`은 `[arm 11 | leg 12]`를 출력하므로 PD 전에 `[leg 12 | arm 11]`로 재배치합니다. Claude가 매핑을 검토했고, 그룹 내부 순서는 사용자가 지정한 학습·YAML 관절 순서 일치를 전제로 합니다. 시작 시 YAML 관절명 순서와 IO의 고정 매핑이 일치하는지 검사합니다. [관절 설정](config/g1_23dof_cfg.yaml#L11) · [Isaac Lab `find_joints()`](https://isaac-sim.github.io/IsaacLab/v2.2.0/source/api/lab/isaaclab.assets.html)
-- 임시 관측 순서는 `arm`에 허리와 팔의 `q`, `dq`, `leg`에 양쪽 다리의 `q`, `dq`, 골반 자이로와 게임패드 축을 넣고 각 블록의 나머지는 0으로 채웁니다. `make_observations()`만 교체하면 학습 관측 순서와 이력을 적용할 수 있습니다. 현재 `history_buffer_size: 5`는 학습 입력 구조가 확인된 뒤 연결합니다.
-- `make_pd_command(config, action, state)`는 PD 설정 전체, YAML 순서의 23개 action 전체, 실측 `q/dq`를 인수로 받습니다. 관절마다 `q_ref = action × action_scale + natural_joint_pos`, `tau = kp × (q_ref − q) − kd × dq`를 계산합니다. 목표 속도는 0입니다. `LowCmd`의 활성 슬롯에는 `mode=1`과 계산한 `tau`를 넣고, 펌웨어의 PD 항에 해당하는 `kp/kd`는 0으로 둡니다.
-- `write_motor_command()`는 명령을 계산한 `LowState` 스냅샷의 `mode_machine`을 헤더에 씁니다. 기존에 송신을 지원하던 G1 23DOF 기종 `10`과 현재 관측한 기종 `4`를 허용합니다. 스냅샷이 100 ms 이상 지났거나 최신 수신 기종·발목 표현이 바뀌면 발행을 거부합니다. 정책 루프는 현재 `get_joint_state()`가 제공하는 기종 `4`의 PR 피드백을 사용합니다. [현재 IO](g1_control/src/g1_23dof/io.cpp#L112)
-- `action_scale`은 YAML에서 읽는 단일 스칼라입니다. 실제 학습 값이 현재 YAML에 없어 `null`로 표시합니다. `policy_period_ms: 20`은 임시 검사 주기이며 학습 주기는 별도 확인이 필요합니다. 관측 순서가 임시인 동안에는 수신, 추론, PD 패킷 생성까지 실행합니다. 발행 설정을 켜면 DDS 초기화 전에 오류를 반환합니다.
+- 제어 틱은 2 ms이며 정책 스텝은 10 ms입니다. 연속으로 새 피드백을 받으면 첫 틱에서 추론한 action을 총 다섯 틱에 사용합니다. 매 틱의 현재 `q/dq`로 PD 토크를 다시 계산하고, 다섯 틱 뒤 새 관측으로 action을 갱신합니다. 이는 Isaac Lab에서 정책 action 하나를 여러 물리 스텝에 사용하는 방식과 같습니다. [Isaac Lab decimation 문서](https://isaac-sim.github.io/IsaacLab/main/source/api/lab/isaaclab.envs.html)
+- `steady_clock`으로 제어 틱을 예약합니다. 추론이 있는 틱에서 ONNX도 같은 제어 스레드에서 실행되므로, 한 틱의 작업이 기한을 넘기면 다음 실행을 재예약합니다. 새 피드백이 없는 틱에는 토크를 다시 계산하거나 송신하지 않습니다. 마지막 유효 상태 이후 100 ms가 지나거나 유효하지 않은 관절 상태를 수신하면 이력·위상·보관 action을 초기화하고, 다음 유효 상태에서 추론부터 시작합니다.
+- `joint_names` 개수와 중복을 검사하고, YAML의 두 `policy_joint_order` 목록이 모든 인덱스를 정확히 한 번씩 포함하는지 확인합니다. `arm`과 `leg`의 목록 길이는 YAML에서 계산합니다. `joint_names`는 IO가 사용하는 기존 G1 compact 순서로 작성해야 합니다. 예를 들어 인덱스 13인 `left_shoulder_pitch_joint`는 SDK 슬롯 15를 가리킵니다. ONNX의 전체 입력 너비는 에이전트 내부의 관절 순서까지 검증할 수 없으므로 기본 YAML 매핑은 MuJoCo 관측과 비교했습니다.
+- 현재 YAML의 ONNX 관측은 `[arm 264 | leg 282]`입니다. 에이전트마다 현재 프레임 뒤에 `history_buffer_size`개(기본 5개)의 이전 프레임을 오래된 순서부터 붙입니다. 프레임에는 자이로, 몸체 좌표 중력, 고정 속도 명령, 위상 sin/cos, 기본 자세 대비 관절 위치, 관절 속도, 직전 raw action이 순서대로 들어갑니다. [MuJoCo 관측 빌더](../AISL-MuJoCo/ctrl/policy/obs_builder.cpp#L37)
+- ONNX 출력 `[arm 11 | leg 12]`를 다음 관측용으로 그대로 보관합니다. 같은 관절 매핑으로 action을 기본 YAML 순서에 배치한 뒤 `make_pd_command(config, action, state)`가 `q_ref = action * action_scale + natural_joint_pos`와 토크를 계산합니다. PD 설정은 DDS를 시작하기 전에 검사하고, 호출마다 메모리의 전체 YAML에서 필요한 값으로 읽습니다. [MuJoCo action 변환](../AISL-MuJoCo/ctrl/controller.cpp#L13)
+- 기본 체크포인트 경로는 저장소 루트에서 실행할 때의 상대 경로입니다. ONNX 실행기는 모델을 CPU에서 로드하고 입출력 수, 이름, float32 타입 및 텐서 형상을 검증한 뒤 0 입력으로 예열합니다. G1 체크포인트의 학습 관측과 action을 확인할 때까지 모터 명령 발행 설정은 기동 시 거부합니다. [MuJoCo ONNX 실행기](../AISL-MuJoCo/ctrl/policy/ort_runner.cpp#L21)
 
 ## 변경 코드
 
-### `g1_control/lib/g1_23dof/io.hpp` 18행과 100행
+### `config/g1_23dof_cfg.yaml` 4–9행
 
-기존 `joint_count` 선언 다음에 공통 관절 매핑을 둡니다. `lowstate_` 선언 다음에는 해당 프레임의 로컬 수신 시각을 저장합니다. `write_motor_command()` 선언 위의 설명을 `// Publish a command using the feedback consumed by update() on this thread.`로 교체합니다. [상수와 스냅샷 선언](g1_control/lib/g1_23dof/io.hpp#L18)
+500 Hz 제어와 5틱 간격 추론, 1초 위상, ONNX 텐서 이름 및 에이전트별 관절 인덱스를 설정합니다.
 
-```cpp
-// Map compact PR joint indices to Unitree SDK motor slots.
-inline constexpr std::array<std::size_t, joint_count> joint_slots = {
-    0, 1, 2, 3, 4, 5,
-    6, 7, 8, 9, 10, 11,
-    12,
-    15, 16, 17, 18, 19,
-    22, 23, 24, 25, 26,
-};
+```yaml
+history_buffer_size: 5
+policy_checkpoint_path: checkpoint/agent_92000.onnx
+policy_device: cpu
+control_frequency_hz: 500
+policy_decimation: 5
+policy_input_name: observations
+policy_output_name: actions
+policy_phase_period_s: 1.0
+policy_velocity_command: [0.0, 0.0, 0.0]
+# Zero-based indices in joint_names. ONNX packs arm before leg.
+policy_joint_order:
+  arm: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+  leg: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+action_scale: 0.5
+publish_motor_commands: false
 ```
 
-```cpp
-  std::chrono::steady_clock::time_point lowstate_received_{};
-```
+### `g1_control/lib/g1_23dof/yaml_handler.hpp` 1–26행
 
-### `g1_control/src/g1_23dof/io.cpp` 12행, 18–26행, 82행, 120–122행, 221–269행
-
-12행의 `command_mode_machine` 상수를 아래 선언으로 교체하고, 18–26행의 매핑은 헤더로 이동합니다. `update()`에서는 82행의 `lowstate_ = latest_lowstate_;` 다음에 수신 시각도 복사합니다. 120–122행의 관절 매핑 접근은 공통 매핑을 사용합니다. [상수](g1_control/src/g1_23dof/io.cpp#L12) · [스냅샷](g1_control/src/g1_23dof/io.cpp#L82) · [관절 변환](g1_control/src/g1_23dof/io.cpp#L120)
+사용자가 분리한 YAML 읽기 기능을 재사용합니다. 기존 출력 인수 오버로드와 함께 값 반환 오버로드를 제공하며, 포함 가드와 예외 헤더를 명시합니다.
 
 ```cpp
-constexpr std::uint8_t mode_machine_23dof_mode10 = 10;
-```
+#pragma once
 
-```cpp
-    lowstate_received_ = latest_lowstate_received_;
-```
-
-```cpp
-  for (std::size_t joint = 0; joint < g1::joint_slots.size(); ++joint) {
-    const std::size_t slot = g1::joint_slots[joint];
-```
-
-`write_motor_command()`를 아래 전체 함수로 교체합니다. 활성 슬롯 판정은 공통 매핑을 사용하므로 `<algorithm>`을 `#include <cmath>` 앞에 추가합니다. [명령 발행 함수](g1_control/src/g1_23dof/io.cpp#L221)
-
-```cpp
-// Publish a command tagged with the feedback used to compute it.
-bool g1::Io::write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command) {
-  const auto mode_machine = lowstate_.mode_machine();
-  if (!motor_commands_enabled_ || command.mode_pr() > 1 ||
-      (mode_machine != mode_machine_23dof_rev1 && mode_machine != mode_machine_23dof_mode10)) {
-    return false;
-  }
-
-  unitree_hg::msg::dds_::LowCmd_ packet{};
-  packet.mode_machine() = mode_machine;
-  packet.mode_pr() = command.mode_pr();
-  for (std::size_t index = 0; index < g1::motor_slots; ++index) {
-    const auto& input = command.motor_cmd()[index];
-    if (input.mode() == 0) {
-      continue;
-    }
-    const auto slot = std::find(g1::joint_slots.begin(), g1::joint_slots.end(), index);
-    if (slot == g1::joint_slots.end() || input.mode() != 1 ||
-        !std::isfinite(input.q()) || !std::isfinite(input.dq()) || !std::isfinite(input.tau()) ||
-        !std::isfinite(input.kp()) || !std::isfinite(input.kd())) {
-      return false;
-    }
-
-    auto& motor = packet.motor_cmd()[index];
-    motor.mode() = input.mode();
-    motor.q() = input.q();
-    motor.dq() = input.dq();
-    motor.tau() = input.tau();
-    motor.kp() = input.kp();
-    motor.kd() = input.kd();
-  }
-
-  static_assert(sizeof(packet) % sizeof(std::uint32_t) == 0, "Expected word-aligned LowCmd");
-  std::array<std::uint32_t, sizeof(packet) / sizeof(std::uint32_t) - 1> words{};
-  std::memcpy(words.data(), &packet, sizeof(packet) - sizeof(packet.crc()));
-  packet.crc() = ::crc32_core(words.data(), static_cast<std::uint32_t>(words.size()));
-
-  {
-    std::lock_guard<std::mutex> lock(receive_mutex_);
-    if (std::chrono::steady_clock::now() - lowstate_received_ >= max_command_state_age ||
-        latest_lowstate_.mode_machine() != mode_machine ||
-        latest_lowstate_.mode_pr() != lowstate_.mode_pr()) {
-      return false;
-    }
-  }
-  return lowcmd_publisher_.Write(packet);
-}
-```
-
-### `g1_control/lib/g1_23dof/pd_control.hpp` 신규 파일 1행부터
-
-정책 action과 관절 설정을 고정 길이 배열로 전달합니다. 공개 함수는 `make_pd_command()` 하나입니다.
-
-```cpp
-#ifndef G1_PD_CONTROL_HPP
-#define G1_PD_CONTROL_HPP
-
-#include "io.hpp"
-
-namespace g1 {
-
-using PolicyAction = std::array<float, joint_count>;
-
-struct PdConfig {
-  float action_scale = 0.0F;
-  std::array<float, joint_count> natural_joint_pos{};
-  std::array<float, joint_count> joint_p_gain{};
-  std::array<float, joint_count> joint_d_gain{};
-};
-
-unitree_hg::msg::dds_::LowCmd_ make_pd_command(const PdConfig& config,
-                                              const PolicyAction& action,
-                                              const JointState& state);
-
-}  // namespace g1
-
-#endif  // G1_PD_CONTROL_HPP
-```
-
-### `g1_control/src/g1_23dof/pd_control.cpp` 신규 파일 1행부터
-
-YAML 순서로 연산하고, 각 결과를 공통 매핑의 SDK 슬롯에 씁니다. 명령 상단의 `mode_machine`과 CRC는 IO가 설정합니다.
-
-```cpp
-#include "pd_control.hpp"
-
-#include <cmath>
-#include <stdexcept>
-
-unitree_hg::msg::dds_::LowCmd_ g1::make_pd_command(const PdConfig& config,
-                                                  const PolicyAction& action,
-                                                  const JointState& state) {
-  unitree_hg::msg::dds_::LowCmd_ command{};
-  command.mode_pr() = 0;  // Pitch/roll joint coordinates.
-  for (std::size_t joint = 0; joint < action.size(); ++joint) {
-    const float q_ref = action[joint] * config.action_scale + config.natural_joint_pos[joint];
-    const float torque = config.joint_p_gain[joint] * (q_ref - state.q[joint]) -
-                         config.joint_d_gain[joint] * state.dq[joint];
-    if (!std::isfinite(q_ref) || !std::isfinite(torque)) {
-      throw std::runtime_error("Non-finite PD reference or torque");
-    }
-    auto& motor = command.motor_cmd()[joint_slots[joint]];
-    motor.mode() = 1;
-    motor.tau() = torque;
-  }
-  return command;
-}
-```
-
-### `g1_control/src/g1_control.cpp` 신규 파일 1행부터
-
-YAML 읽기는 [`logger.cpp`의 `load_setting()`](g1_control/src/logger.cpp#L38)과 동일한 방식으로 처리합니다. 관절 이름은 고정 매핑 순서를, 세 관절 설정 배열은 길이와 유한성을 검사합니다. ONNX 텐서 이름과 입출력 차원을 확인하고, action 23개를 YAML 순서로 재배치해 PD에 전달합니다.
-
-```cpp
-#include "io.hpp"
-#include "pd_control.hpp"
-
-#include <onnxruntime_cxx_api.h>
 #include <yaml-cpp/yaml.h>
-
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
 #include <cstdio>
-#include <exception>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-#include <thread>
-#include <vector>
 
-namespace {
-
-constexpr char default_config_path[] = "config/g1_23dof_cfg.yaml";
-constexpr char input_name[] = "observations";
-constexpr char output_name[] = "actions";
-constexpr std::size_t arm_observation_count = 264;
-constexpr std::size_t leg_observation_count = 282;
-constexpr std::size_t leg_joint_count = 12;
-constexpr std::size_t arm_joint_count = g1::joint_count - leg_joint_count;
-constexpr bool observation_layout_verified = false;
-constexpr std::array<std::string_view, g1::joint_count> joint_names_in_slot_order = {
-    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint", "left_knee_joint",
-    "left_ankle_pitch_joint", "left_ankle_roll_joint", "right_hip_pitch_joint", "right_hip_roll_joint",
-    "right_hip_yaw_joint", "right_knee_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint",
-    "waist_yaw_joint",
-    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
-    "left_elbow_joint", "left_wrist_roll_joint",
-    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint",
-    "right_elbow_joint", "right_wrist_roll_joint",
-};
-
-using Observations = std::array<float, arm_observation_count + leg_observation_count>;
-
-struct ControlConfig {
-  std::string network;
-  std::string checkpoint_path;
-  std::chrono::milliseconds period{};
-  bool publish_motor_commands = false;
-  g1::PdConfig pd;
-};
-
+// Read setting parameters from YAML file
 template<typename T>
-void load_setting(T& buffer, const YAML::Node& config, const char* key) {
+void inline load_setting(T& buffer, const YAML::Node& config, const char* key) {
   const YAML::Node node = config[key];
   const bool missing = !node.IsDefined() || node.IsNull();
   const bool blank = !missing && node.IsScalar() &&
@@ -232,111 +64,512 @@ void load_setting(T& buffer, const YAML::Node& config, const char* key) {
   } catch (const YAML::BadConversion& error) {
     throw std::runtime_error(std::string("Invalid value for ") + key + ": " + error.what());
   }
+};
+
+template<typename T>
+T inline load_setting(const YAML::Node& config, const char* key) {
+  T value{};
+  load_setting(value, config, key);
+  return value;
 }
 
-void load_joint_values(std::array<float, g1::joint_count>& target,
-                       const YAML::Node& yaml, const char* key) {
-  std::vector<float> values;
-  load_setting(values, yaml, key);
-  if (values.size() != target.size() ||
-      !std::all_of(values.begin(), values.end(), [](float value) { return std::isfinite(value); })) {
-    throw std::runtime_error(std::string("Expected 23 finite joint values for ") + key);
+// Write setting into YAML file (on progress)
+template<typename T>
+void inline write_setting(T& buffer, const YAML::Node& config, const char* key) {
+    // Maybe later haha
+};
+```
+
+### `g1_control/lib/g1_23dof/pd_controller.hpp` 1–25행
+
+중복된 매개변수 이름을 고치고, 전체 YAML·action·현재 상태를 받는 공개 PD 함수 하나를 선언합니다.
+
+```cpp
+#ifndef _PD_CONTROLLER_H
+#define _PD_CONTROLLER_H
+
+#include "io.hpp"
+#include <yaml-cpp/yaml.h>
+
+
+namespace g1 {
+
+using PolicyAction = std::array<float, joint_count>;
+
+unitree_hg::msg::dds_::LowCmd_ make_pd_command(const YAML::Node& config,
+                                             const PolicyAction& action,
+                                             const JointState& state);
+
+}  // namespace g1
+
+#endif  // _PD_CONTROLLER_H
+```
+
+### `g1_control/src/g1_23dof/pd_controller.cpp` 1–23행
+
+고정 길이 배열로 PD 설정을 읽고 기준 위치와 토크를 계산합니다. 계산한 토크를 기존 SDK 모터 슬롯에 배치합니다.
+
+```cpp
+#include "pd_controller.hpp"
+#include "yaml_handler.hpp"
+
+#include <cmath>
+#include <stdexcept>
+
+unitree_hg::msg::dds_::LowCmd_ g1::make_pd_command(const YAML::Node& config,
+                                                 const PolicyAction& action,
+                                                 const JointState& state) {
+  float action_scale{};
+  std::array<float, joint_count> natural_joint_pos{};
+  std::array<float, joint_count> joint_p_gain{};
+  std::array<float, joint_count> joint_d_gain{};
+  load_setting(action_scale, config, "action_scale");
+  load_setting(natural_joint_pos, config, "natural_joint_pos");
+  load_setting(joint_p_gain, config, "joint_p_gain");
+  load_setting(joint_d_gain, config, "joint_d_gain");
+
+  unitree_hg::msg::dds_::LowCmd_ command{};
+  command.mode_pr() = 0;  // Pitch/roll joint coordinates.
+  for (std::size_t joint = 0; joint < action.size(); ++joint) {
+    const float q_ref = action[joint] * action_scale + natural_joint_pos[joint];
+    const float torque = joint_p_gain[joint] * (q_ref - state.q[joint]) -
+                         joint_d_gain[joint] * state.dq[joint];
+    if (!std::isfinite(q_ref) || !std::isfinite(torque)) {
+      throw std::runtime_error("Non-finite PD reference or torque");
+    }
+    auto& motor = command.motor_cmd()[joint_slots[joint]];
+    motor.mode() = 1;
+    motor.tau() = torque;
   }
-  std::copy(values.begin(), values.end(), target.begin());
+  return command;
+}
+```
+
+### `g1_control/lib/g1_23dof/io.hpp` 16행 앞과 71행 뒤
+
+YAML 타입을 전방 선언하고 전체 YAML을 받는 IO 생성자를 추가합니다. logger가 호출하는 생성자도 유지합니다.
+
+```cpp
+namespace YAML {
+class Node;
 }
 
-ControlConfig load_config(const char* path) {
-  const YAML::Node yaml = YAML::LoadFile(path);
-  ControlConfig config;
-  std::string device;
-  int period_ms = 0;
-  std::vector<std::string> joint_names;
-  load_setting(config.network, yaml, "network");
-  load_setting(config.checkpoint_path, yaml, "policy_checkpoint_path");
-  load_setting(device, yaml, "policy_device");
-  load_setting(period_ms, yaml, "policy_period_ms");
-  load_setting(config.publish_motor_commands, yaml, "publish_motor_commands");
-  load_setting(joint_names, yaml, "joint_names");
-  load_setting(config.pd.action_scale, yaml, "action_scale");
-  load_joint_values(config.pd.natural_joint_pos, yaml, "natural_joint_pos");
-  load_joint_values(config.pd.joint_p_gain, yaml, "joint_p_gain");
-  load_joint_values(config.pd.joint_d_gain, yaml, "joint_d_gain");
+  explicit Io(const YAML::Node& config);
+```
 
-  if (!std::equal(joint_names.begin(), joint_names.end(),
-                  joint_names_in_slot_order.begin(), joint_names_in_slot_order.end())) {
-    throw std::runtime_error("YAML joint_names must match G1 23DOF joint order");
+### `g1_control/src/g1_23dof/io.cpp` 2행 뒤와 39행 뒤
+
+전체 YAML에서 네트워크와 발행 여부를 읽어 기존 생성자에 전달합니다.
+
+```cpp
+#include "yaml_handler.hpp"
+
+g1::Io::Io(const YAML::Node& config)
+    : Io(load_setting<std::string>(config, "network").c_str(),
+         load_setting<bool>(config, "publish_motor_commands")) {}
+```
+
+### `g1_control/lib/g1_23dof/policy.hpp` 신규 파일 1행부터
+
+실행 시 배열 크기를 정하는 관측 빌더와 ONNX 실행기 및 제어 주기 변환 함수의 인터페이스입니다.
+
+```cpp
+#ifndef G1_POLICY_HPP
+#define G1_POLICY_HPP
+
+#include "pd_controller.hpp"
+
+#include <onnxruntime_cxx_api.h>
+
+#include <array>
+#include <chrono>
+#include <string>
+#include <vector>
+
+namespace g1 {
+
+struct ControlTiming {
+  std::chrono::steady_clock::duration control_period;
+  int policy_decimation;
+  std::chrono::duration<double> policy_period;
+};
+
+ControlTiming load_control_timing(const YAML::Node& config);
+
+class ObservationBuilder {
+ public:
+  ObservationBuilder(const YAML::Node& config, std::size_t model_input_width);
+  void reset();
+  std::vector<float>& step(const JointState& state, const std::array<float, 4>& quaternion,
+                           const std::array<float, 3>& gyro);
+  PolicyAction commit_action(const PolicyAction& raw_action);
+
+ private:
+  struct Agent {
+    std::vector<std::size_t> joints;
+    std::vector<float> history;
+  };
+
+  std::array<Agent, 2> agents_;
+  std::array<float, joint_count> q_default_{};
+  std::array<float, 3> velocity_command_{};
+  int phase_steps_ = 0;
+  int phase_step_ = 0;
+  PolicyAction raw_previous_{};
+  std::vector<float> observations_;
+};
+
+class OnnxRunner {
+ public:
+  explicit OnnxRunner(const YAML::Node& config);
+  std::size_t input_width() const;
+  PolicyAction run(std::vector<float>& observations);
+
+ private:
+  Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "g1_policy"};
+  Ort::MemoryInfo memory_ = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+  Ort::Session session_{nullptr};
+  std::string input_name_;
+  std::string output_name_;
+  std::size_t input_width_ = 0;
+};
+
+}  // namespace g1
+
+#endif  // G1_POLICY_HPP
+```
+
+### `g1_control/src/g1_23dof/policy.cpp` 신규 파일 1행부터
+
+YAML의 관절 순서·이력·텐서 이름을 읽습니다. 두 에이전트의 프레임 너비와 이력을 계산한 뒤 ONNX 입력 너비에 맞는지 확인하고, 같은 관절 인덱스로 PD용 action을 재배치합니다.
+
+```cpp
+#include "policy.hpp"
+#include "yaml_handler.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <set>
+#include <stdexcept>
+
+namespace g1 {
+namespace {
+
+std::array<float, 3> projected_gravity(const std::array<float, 4>& quaternion) {
+  const double w = quaternion[0];
+  const double x = quaternion[1];
+  const double y = quaternion[2];
+  const double z = quaternion[3];
+  const double norm = std::sqrt(w * w + x * x + y * y + z * z);
+  if (!(norm >= 0.9 && norm <= 1.1)) {
+    throw std::runtime_error("Invalid pelvis IMU quaternion norm");
   }
-  if (device != "cpu" || period_ms <= 0 || !std::isfinite(config.pd.action_scale)) {
-    throw std::runtime_error("Expected CPU policy, positive period and finite action scale");
-  }
-  if (config.publish_motor_commands && !observation_layout_verified) {
-    throw std::runtime_error("Policy observation layout must be verified before publishing");
-  }
-  config.period = std::chrono::milliseconds(period_ms);
-  return config;
+  const double nw = w / norm;
+  const double nx = x / norm;
+  const double ny = y / norm;
+  const double nz = z / norm;
+  return {static_cast<float>(-2 * (nx * nz - nw * ny)),
+          static_cast<float>(-2 * (ny * nz + nw * nx)),
+          static_cast<float>(-(1 - 2 * (nx * nx + ny * ny)))};
 }
 
-void check_tensor(const Ort::ConstTensorTypeAndShapeInfo& info, std::size_t width) {
-  const auto dims = info.GetShape();
-  if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dims.size() != 2 ||
-      (dims[0] != -1 && dims[0] != 1) || dims[1] != static_cast<std::int64_t>(width)) {
+std::size_t tensor_width(const Ort::TypeInfo& info) {
+  if (info.GetONNXType() != ONNX_TYPE_TENSOR) {
+    throw std::runtime_error("Expected an ONNX tensor");
+  }
+  const auto tensor = info.GetTensorTypeAndShapeInfo();
+  const auto dims = tensor.GetShape();
+  if (tensor.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dims.size() != 2 ||
+      (dims[0] != -1 && dims[0] != 1) || dims[1] <= 0 ||
+      static_cast<std::uint64_t>(dims[1]) > std::numeric_limits<std::size_t>::max()) {
     throw std::runtime_error("Unexpected ONNX tensor type or shape");
   }
+  return static_cast<std::size_t>(dims[1]);
 }
 
-void check_model(const Ort::Session& session) {
-  if (session.GetInputCount() != 1 || session.GetOutputCount() != 1) {
+}  // namespace
+
+ControlTiming load_control_timing(const YAML::Node& config) {
+  const double frequency_hz = load_setting<double>(config, "control_frequency_hz");
+  const int decimation = load_setting<int>(config, "policy_decimation");
+  if (!std::isfinite(frequency_hz) || frequency_hz <= 0.0 || decimation < 1) {
+    throw std::runtime_error("Expected positive control_frequency_hz and policy_decimation");
+  }
+  using ClockDuration = std::chrono::steady_clock::duration;
+  const std::chrono::duration<double> period(1.0 / frequency_hz);
+  if (period < ClockDuration{1} || period >= ClockDuration::max() / 2) {
+    throw std::runtime_error("control_frequency_hz is outside the steady-clock range");
+  }
+  return {std::chrono::round<ClockDuration>(period), decimation, period * decimation};
+}
+
+ObservationBuilder::ObservationBuilder(const YAML::Node& config, std::size_t model_input_width) {
+  const auto names = load_setting<std::vector<std::string>>(config, "joint_names");
+  const std::set<std::string> unique_names(names.begin(), names.end());
+  if (names.size() != joint_count || unique_names.size() != names.size() ||
+      std::any_of(names.begin(), names.end(), [](const auto& name) {
+        return name.find_first_not_of(" \t\r\n") == std::string::npos;
+      })) {
+    throw std::runtime_error("Expected unique non-empty joint_names in G1 compact order");
+  }
+
+  const YAML::Node groups = config["policy_joint_order"];
+  if (!groups.IsDefined() || !groups.IsMap()) {
+    throw std::runtime_error("Expected an arm/leg policy_joint_order mapping");
+  }
+  std::vector<bool> seen(names.size());
+  std::size_t agent_index = 0;
+  for (const char* group : {"arm", "leg"}) {
+    const auto indices = load_setting<std::vector<int>>(groups, group);
+    if (indices.empty()) {
+      throw std::runtime_error(std::string("Empty policy joint group: ") + group);
+    }
+    auto& joints = agents_[agent_index++].joints;
+    for (const int index : indices) {
+      if (index < 0 || static_cast<std::size_t>(index) >= names.size() || seen[index]) {
+        throw std::runtime_error(std::string("Invalid or duplicate policy joint index for ") +
+                                 group + ": " + std::to_string(index));
+      }
+      seen[index] = true;
+      joints.push_back(static_cast<std::size_t>(index));
+    }
+  }
+  if (std::find(seen.begin(), seen.end(), false) != seen.end()) {
+    throw std::runtime_error("Expected policy joint groups to cover all joint_names");
+  }
+
+  const int history = load_setting<int>(config, "history_buffer_size");
+  const std::size_t common_width = 3 + 3 + velocity_command_.size() + 2;
+  const std::size_t frame_width = agents_.size() * common_width + 3 * names.size();
+  if (history < 0 || model_input_width % frame_width != 0 ||
+      model_input_width / frame_width != static_cast<std::size_t>(history) + 1) {
+    throw std::runtime_error("Configured policy history and joints do not match ONNX input width");
+  }
+  observations_.resize(model_input_width);
+  for (auto& agent : agents_) {
+    agent.history.resize(history * (common_width + 3 * agent.joints.size()));
+  }
+
+  const auto timing = load_control_timing(config);
+  const double phase_s = load_setting<double>(config, "policy_phase_period_s");
+  const double steps = phase_s / timing.policy_period.count();
+  const double rounded_steps = std::round(steps);
+  if (!(rounded_steps >= 1.0 && rounded_steps <= std::numeric_limits<int>::max() &&
+        std::abs(steps - rounded_steps) <= 1e-6)) {
+    throw std::runtime_error("policy_phase_period_s must span a whole number of policy steps");
+  }
+  phase_steps_ = static_cast<int>(rounded_steps);
+
+  load_setting(velocity_command_, config, "policy_velocity_command");
+  if (!(velocity_command_[0] >= 0.0F && velocity_command_[0] <= 1.5F &&
+        velocity_command_[1] == 0.0F && velocity_command_[2] >= -1.0F &&
+        velocity_command_[2] <= 1.0F)) {
+    throw std::runtime_error("Policy velocity command is outside the reference training range");
+  }
+
+  load_setting(q_default_, config, "natural_joint_pos");
+  if (!std::all_of(q_default_.begin(), q_default_.end(), [](float value) { return std::isfinite(value); })) {
+    throw std::runtime_error("Expected finite natural_joint_pos values");
+  }
+}
+
+void ObservationBuilder::reset() {
+  phase_step_ = 0;
+  raw_previous_.fill(0.0F);
+  for (auto& agent : agents_) {
+    std::fill(agent.history.begin(), agent.history.end(), 0.0F);
+  }
+}
+
+std::vector<float>& ObservationBuilder::step(const JointState& state,
+    const std::array<float, 4>& quaternion, const std::array<float, 3>& gyro) {
+  const auto gravity = projected_gravity(quaternion);
+  const double angle = 2 * std::acos(-1.0) * phase_step_ / phase_steps_;
+  const std::array<float, 11> common = {gyro[0], gyro[1], gyro[2], gravity[0], gravity[1],
+      gravity[2], velocity_command_[0], velocity_command_[1], velocity_command_[2],
+      static_cast<float>(std::sin(angle)), static_cast<float>(std::cos(angle))};
+
+  auto output = observations_.begin();
+  std::size_t raw_offset = 0;
+  for (auto& agent : agents_) {
+    const auto frame_start = output;
+    output = std::copy(common.begin(), common.end(), output);
+    const auto count = agent.joints.size();
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto joint = agent.joints[i];
+      output[i] = state.q[joint] - q_default_[joint];
+      output[count + i] = state.dq[joint];
+      output[2 * count + i] = raw_previous_[raw_offset + i];
+    }
+    raw_offset += count;
+    output += 3 * count;
+    const auto frame_end = output;
+    if (!std::all_of(frame_start, frame_end, [](float value) { return std::isfinite(value); })) {
+      throw std::runtime_error("Non-finite policy observation");
+    }
+    output = std::copy(agent.history.begin(), agent.history.end(), output);
+    if (!agent.history.empty()) {
+      const auto width = frame_end - frame_start;
+      std::rotate(agent.history.begin(), agent.history.begin() + width, agent.history.end());
+      std::copy(frame_start, frame_end, agent.history.end() - width);
+    }
+  }
+  phase_step_ = (phase_step_ + 1) % phase_steps_;
+  return observations_;
+}
+
+PolicyAction ObservationBuilder::commit_action(const PolicyAction& raw_action) {
+  raw_previous_ = raw_action;
+  PolicyAction joint_action{};
+  std::size_t offset = 0;
+  for (const auto& agent : agents_) {
+    for (const auto joint : agent.joints) {
+      joint_action[joint] = raw_action[offset++];
+    }
+  }
+  return joint_action;
+}
+
+OnnxRunner::OnnxRunner(const YAML::Node& config) {
+  const auto device = load_setting<std::string>(config, "policy_device");
+  const auto checkpoint_path = load_setting<std::string>(config, "policy_checkpoint_path");
+  load_setting(input_name_, config, "policy_input_name");
+  load_setting(output_name_, config, "policy_output_name");
+  if (device != "cpu") {
+    throw std::runtime_error("Expected CPU policy device");
+  }
+
+  Ort::SessionOptions options;
+  options.SetGraphOptimizationLevel(ORT_ENABLE_EXTENDED);
+  options.SetIntraOpNumThreads(1);
+  options.SetInterOpNumThreads(1);
+  session_ = Ort::Session(env_, checkpoint_path.c_str(), options);
+  if (session_.GetInputCount() != 1 || session_.GetOutputCount() != 1) {
     throw std::runtime_error("Expected one ONNX input and one ONNX output");
   }
   Ort::AllocatorWithDefaultOptions allocator;
-  const auto input = session.GetInputNameAllocated(0, allocator);
-  const auto output = session.GetOutputNameAllocated(0, allocator);
-  if (std::string_view(input.get()) != input_name || std::string_view(output.get()) != output_name) {
-    throw std::runtime_error("Expected ONNX tensors named observations and actions");
+  const auto input = session_.GetInputNameAllocated(0, allocator);
+  const auto output = session_.GetOutputNameAllocated(0, allocator);
+  if (input_name_ != input.get() || output_name_ != output.get()) {
+    throw std::runtime_error("Unexpected ONNX tensor names");
   }
-  check_tensor(session.GetInputTypeInfo(0).GetTensorTypeAndShapeInfo(), Observations{}.size());
-  check_tensor(session.GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo(), g1::joint_count);
+  input_width_ = tensor_width(session_.GetInputTypeInfo(0));
+  if (tensor_width(session_.GetOutputTypeInfo(0)) != joint_count) {
+    throw std::runtime_error("ONNX action width must match G1 joint count");
+  }
 }
 
-Observations make_observations(const g1::Io& io, const g1::JointState& state) {
-  Observations observations{};
-  // Temporary layout. The model splits the arm block from the leg block.
-  auto arm = std::copy_n(state.q.begin() + leg_joint_count, arm_joint_count, observations.begin());
-  std::copy_n(state.dq.begin() + leg_joint_count, arm_joint_count, arm);
-
-  auto leg = std::copy_n(state.q.begin(), leg_joint_count, observations.begin() + arm_observation_count);
-  leg = std::copy_n(state.dq.begin(), leg_joint_count, leg);
-  const auto& gyro = io.get_gyroscope();
-  leg = std::copy(gyro.begin(), gyro.end(), leg);
-  const auto& gamepad = io.get_gamepad();
-  *leg++ = gamepad.lx;
-  *leg++ = gamepad.ly;
-  *leg = gamepad.rx;
-  if (!std::all_of(observations.begin(), observations.end(), [](float value) { return std::isfinite(value); })) {
-    throw std::runtime_error("Non-finite policy observation");
-  }
-  return observations;
+std::size_t OnnxRunner::input_width() const {
+  return input_width_;
 }
 
-g1::PolicyAction run_policy(Ort::Session& session, Observations& observations) {
-  const std::array<std::int64_t, 2> shape{1, static_cast<std::int64_t>(observations.size())};
-  const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-  const auto input = Ort::Value::CreateTensor<float>(
-      memory, observations.data(), observations.size(), shape.data(), shape.size());
-  const char* inputs[] = {input_name};
-  const char* outputs[] = {output_name};
-  const auto result = session.Run(Ort::RunOptions{nullptr}, inputs, &input, 1, outputs, 1);
-  const auto output_info = result.front().GetTensorTypeAndShapeInfo();
-  if (output_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-      output_info.GetShape() != std::vector<std::int64_t>{1, static_cast<std::int64_t>(g1::joint_count)}) {
-    throw std::runtime_error("Expected a float32 action tensor with shape [1, 23]");
+PolicyAction OnnxRunner::run(std::vector<float>& observations) {
+  if (observations.size() != input_width_) {
+    throw std::runtime_error("Incorrect ONNX observation width");
   }
-  g1::PolicyAction action{};
-  const float* model_action = result.front().GetTensorData<float>();
-  // The model emits arm then leg, while YAML lists leg then arm.
-  std::rotate_copy(model_action, model_action + arm_joint_count,
-                   model_action + action.size(), action.begin());
-  return action;
+  PolicyAction raw_action{};
+  const std::array<std::int64_t, 2> in_shape{1, static_cast<std::int64_t>(input_width_)};
+  const std::array<std::int64_t, 2> out_shape{1, static_cast<std::int64_t>(raw_action.size())};
+  const auto input = Ort::Value::CreateTensor<float>(memory_, observations.data(),
+      observations.size(), in_shape.data(), in_shape.size());
+  auto output = Ort::Value::CreateTensor<float>(memory_, raw_action.data(), raw_action.size(),
+      out_shape.data(), out_shape.size());
+  const char* inputs[] = {input_name_.c_str()};
+  const char* outputs[] = {output_name_.c_str()};
+  session_.Run(Ort::RunOptions{nullptr}, inputs, &input, 1, outputs, &output, 1);
+  if (!std::all_of(raw_action.begin(), raw_action.end(), [](float value) { return std::isfinite(value); })) {
+    throw std::runtime_error("Non-finite ONNX action");
+  }
+  return raw_action;
+}
+
+}  // namespace g1
+```
+
+### `g1_control/src/g1_control.cpp` 1–207행
+
+전체 YAML을 각 구성 요소에 전달하고 기동 검사를 마친 뒤 제어 스레드를 시작합니다. 제어 틱과 추론 간격을 따로 관리하며 새 피드백마다 보관 action으로 PD를 다시 계산합니다.
+
+```cpp
+#include "io.hpp"
+#include "policy.hpp"
+#include "yaml_handler.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <exception>
+#include <future>
+#include <optional>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace {
+
+const char default_config_path[] = "config/g1_23dof_cfg.yaml";
+const bool checkpoint_matches_training = false;
+using Clock = std::chrono::steady_clock;
+
+struct ControlState {
+  std::optional<g1::PolicyAction> held_action;
+  int ticks_until_policy = 0;
+  Clock::time_point last_feedback{};
+};
+
+void reset_control(ControlState& state, g1::ObservationBuilder& builder) {
+  state = {};
+  builder.reset();
+}
+
+void control_tick(const YAML::Node& config, g1::Io& io, g1::ObservationBuilder& builder,
+                  g1::OnnxRunner& runner, ControlState& control, int decimation,
+                  bool publish_motor_commands) {
+  const bool fresh = io.update();
+  const auto now = Clock::now();
+  const std::chrono::milliseconds reset_gap(100);
+  if (control.last_feedback != Clock::time_point{} && now - control.last_feedback >= reset_gap) {
+    reset_control(control, builder);
+  }
+  if (control.ticks_until_policy > 0) {
+    --control.ticks_until_policy;
+  }
+  if (!fresh) {
+    return;
+  }
+
+  const auto* state = io.get_joint_state();
+  if (state == nullptr) {
+    reset_control(control, builder);
+    return;
+  }
+  control.last_feedback = now;
+  if (control.ticks_until_policy == 0) {
+    auto& observations = builder.step(*state, io.get_quaternion(), io.get_gyroscope());
+    control.held_action = builder.commit_action(runner.run(observations));
+    control.ticks_until_policy = decimation;
+  }
+  const auto command = g1::make_pd_command(config, *control.held_action, *state);
+  if (publish_motor_commands && !io.write_motor_command(command)) {
+    throw std::runtime_error("Motor command was rejected or could not be published");
+  }
+}
+
+void run_control(const YAML::Node& config, g1::Io& io, g1::ObservationBuilder& builder,
+                 g1::OnnxRunner& runner, const g1::ControlTiming& timing,
+                 bool publish_motor_commands) {
+  ControlState state;
+  auto deadline = Clock::now();
+  while (true) {
+    control_tick(config, io, builder, runner, state, timing.policy_decimation, publish_motor_commands);
+    deadline += timing.control_period;
+    const auto now = Clock::now();
+    if (deadline <= now) {
+      deadline = now + timing.control_period;
+    }
+    std::this_thread::sleep_until(deadline);
+  }
 }
 
 }  // namespace
@@ -348,103 +581,48 @@ int main(int argc, char** argv) {
   }
   const char* config_path = argc == 2 ? argv[1] : default_config_path;
   try {
-    const ControlConfig config = load_config(config_path);
-    const Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "g1_policy");
-    const Ort::SessionOptions options;
-    Ort::Session session(env, config.checkpoint_path.c_str(), options);
-    check_model(session);
-
-    g1::Io io(config.network.c_str(), config.publish_motor_commands);
-    while (true) {
-      const auto next_step = std::chrono::steady_clock::now() + config.period;
-      if (io.update()) {
-        const auto* state = io.get_joint_state();
-        if (state != nullptr) {
-          auto observations = make_observations(io, *state);
-          const auto action = run_policy(session, observations);
-          const auto command = g1::make_pd_command(config.pd, action, *state);
-          if (config.publish_motor_commands && !io.write_motor_command(command)) {
-            throw std::runtime_error("Motor command was rejected or could not be published");
-          }
-        }
-      }
-      std::this_thread::sleep_until(next_step);
+    const YAML::Node config = YAML::LoadFile(config_path);
+    const bool publish_motor_commands = load_setting<bool>(config, "publish_motor_commands");
+    if (publish_motor_commands && !checkpoint_matches_training) {
+      throw std::runtime_error("Confirm this checkpoint against its training observation and action before publishing");
     }
+
+    const auto timing = g1::load_control_timing(config);
+    g1::OnnxRunner runner(config);
+    g1::ObservationBuilder builder(config, runner.input_width());
+    std::vector<float> warmup(runner.input_width());
+    (void)runner.run(warmup);
+    (void)g1::make_pd_command(config, g1::PolicyAction{}, g1::JointState{});
+
+    g1::Io io(config);
+    // This launch mode starts a control thread and propagates its exceptions through get().
+    std::async(std::launch::async, [&] {
+      run_control(config, io, builder, runner, timing, publish_motor_commands);
+    }).get();
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s: %s\n", config_path, error.what());
     return 1;
   }
+  return 0;
 }
 ```
 
-### `config/g1_23dof_cfg.yaml` 4–8행과 20행
+### `CMakeLists.txt` 52–55행
 
-체크포인트 경로와 정책 설정을 추가합니다. 경로는 실행 디렉터리 기준입니다. 로거와 공유하는 `log_csv_path` 설정은 계속 사용됩니다. [설정 상단](config/g1_23dof_cfg.yaml#L4)
-
-```yaml
-history_buffer_size: 5
-policy_checkpoint_path: agent_92000.onnx
-policy_device: cpu
-policy_period_ms: 20
-action_scale: null  # Replace with the training action scale.
-publish_motor_commands: false
-log_csv_path: g1_log.csv
-network: lo               # lo: 127.0.0.1,
-```
-
-20행의 `right_hip_roll_join`은 SDK 슬롯 순서 검증에 사용하는 실제 관절명으로 교정합니다. YAML 배열 인덱스는 그대로입니다. [관절 이름](config/g1_23dof_cfg.yaml#L20)
-
-```yaml
-- right_hip_roll_joint
-```
-
-### `CMakeLists.txt` 24–31행과 37행 다음
-
-24–31행의 yaml-cpp 선택을 아래 내용으로 바꾸고, 마지막 Linux 링크 옵션 블록 뒤에 정책 타깃을 추가합니다. 기존 로거 빌드는 그대로 실행됩니다. 정책 빌드는 기존에 준비된 CPU ONNX Runtime의 경로를 `-DBUILD_G1_POLICY=ON -DONNXRUNTIME_ROOT=/path/to/onnxruntime`으로 지정합니다. [CMakeLists.txt](CMakeLists.txt#L24) · [ONNX Runtime C++ API](https://onnxruntime.ai/docs/api/c/struct_ort_1_1_session.html)
+현재 PD 파일명과 이식한 정책 소스를 정책 타깃에 등록합니다.
 
 ```cmake
-if(TARGET yaml-cpp::yaml-cpp)
-    set(G1_YAML_TARGET yaml-cpp::yaml-cpp)
-elseif(TARGET yaml-cpp)
-    set(G1_YAML_TARGET yaml-cpp)
-else()
-    message(FATAL_ERROR "yaml-cpp package did not export a CMake target")
-endif()
-target_link_libraries(g1_control PRIVATE unitree_sdk2 ${G1_YAML_TARGET})
-```
-
-```cmake
-option(BUILD_G1_POLICY "Build the ONNX Runtime policy controller" OFF)
-if(BUILD_G1_POLICY)
-    set(ONNXRUNTIME_ROOT "" CACHE PATH "Path to an ONNX Runtime CPU distribution")
-    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
-        HINTS "${ONNXRUNTIME_ROOT}"
-        PATH_SUFFIXES include include/onnxruntime/core/session)
-    find_library(ONNXRUNTIME_LIBRARY onnxruntime
-        HINTS "${ONNXRUNTIME_ROOT}"
-        PATH_SUFFIXES lib lib64)
-    if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
-        message(FATAL_ERROR "Set ONNXRUNTIME_ROOT to an ONNX Runtime CPU distribution")
-    endif()
-
     add_executable(g1_policy
         g1_control/src/g1_control.cpp
         g1_control/src/g1_23dof/io.cpp
-        g1_control/src/g1_23dof/pd_control.cpp)
-    target_include_directories(g1_policy PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/g1_control/lib/g1_23dof"
-        "${ONNXRUNTIME_INCLUDE_DIR}")
-    target_compile_features(g1_policy PRIVATE cxx_std_17)
-    set_target_properties(g1_policy PROPERTIES CXX_EXTENSIONS OFF)
-    target_link_libraries(g1_policy PRIVATE unitree_sdk2 ${G1_YAML_TARGET} "${ONNXRUNTIME_LIBRARY}")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_link_options(g1_policy PRIVATE "LINKER:--disable-new-dtags")
-    endif()
-endif()
+        g1_control/src/g1_23dof/pd_controller.cpp
+        g1_control/src/g1_23dof/policy.cpp)
 ```
 
-## 검증 상태
+## 검증 결과와 범위
 
-- 모델 파일에서 입출력의 이름, 형상, 입력 블록 크기와 출력 헤드 크기를 직접 읽었습니다. 로컬 Isaac Lab의 `resolve_matching_names()`로 현재 YAML과 오타를 교정한 YAML의 매칭을 비교했습니다. 학습 관측 순서, 실제 action scale과 제어 주기는 확인이 필요합니다.
-- 문서의 IO, PD, 정책 C++ 코드에 `-Wall -Wextra -Werror` 문법 검사를 실행했습니다. 정책 소스는 ONNX Runtime 1.20.1, Unitree SDK2, yaml-cpp 헤더로 검사했습니다. 인덱스가 구별되는 23개 입력으로 action 재배치, PD 토크와 활성·비활성 SDK 슬롯 35개, 비유한 action 거부를 실행 검증했습니다.
-- 반영 뒤에는 ONNX Runtime으로 `[1,546] → [1,23]`을 실행하고, 알려진 `q/dq/action` 입력에서 23개 SDK 슬롯의 토크를 확인합니다. 모의 DDS에서 기종 `4`와 `10` 복사, 발목 좌표계 변경 및 오래된 스냅샷 거부를 확인합니다.
+- 임시 디렉터리에서 `g1_control`과 `g1_policy`를 `-Wall -Wextra -Werror`로 빌드했습니다. 정책 실행이 활성 발행 설정을 DDS 초기화 전에 거부하는 것을 확인했습니다.
+- 기본 설정에서 제어 주기 2 ms와 추론 주기 10 ms를 확인했습니다. 가짜 IO의 새 피드백 500틱 동안 100회 추론했으며, 보관 action과 매 틱의 최신 상태를 사용하는 PD 토크를 확인했습니다. 새 피드백 누락 및 무효 상태에서 송신을 건너뛰고, 이력이 초기화된 뒤 첫 유효 상태에서 추론부터 하는 것도 검증했습니다.
+- 기본 관절 순서와 좌우 교차 순서에서 총 484스텝의 관측 546개 값이 같은 100 Hz 설정의 MuJoCo 기준 빌더와 일치했습니다. PD 토크와 SDK 슬롯을 확인했습니다. 이력 0을 사용하는 별도 관측 빌더 사례와 ONNX 입력 너비 불일치도 검사했습니다.
+- ONNX Runtime 1.20.1 CPU에서 현재 모델의 예열과 추론을 확인했습니다. 없는 모델 경로, 잘못된 제어 주파수·decimation·위상·관절 그룹과 PD 설정을 거부했습니다.
+- G1 모델에 사용한 실제 학습 주기와 학습 관측은 검증하지 않았습니다. 실기 연결과 실제 DDS 모터 명령 발행 없이 시험했습니다. 실제 배포 장비에서 500 Hz 제어의 스케줄 지터와 추론 시간을 측정하는 작업은 남아 있습니다.

@@ -17,6 +17,16 @@ namespace g1 {
 
 constexpr std::size_t motor_slots = 35;
 constexpr std::size_t joint_count = 23;
+
+// Map compact PR joint indices to Unitree SDK motor slots.
+inline constexpr std::array<std::size_t, joint_count> joint_slots = {
+    0, 1, 2, 3, 4, 5,
+    6, 7, 8, 9, 10, 11,
+    12,
+    15, 16, 17, 18, 19,
+    22, 23, 24, 25, 26,
+};
+
 constexpr std::size_t gamepad_buttons = 16;
 
 // Store each motor field in SDK slot order.
@@ -78,7 +88,7 @@ class Io {
   const g1::GamepadData& get_gamepad() const;
   const g1::TorsoImuData* get_torso_imu() const;
 
-  // Publish one caller-supplied command when command output is enabled.
+  // Publish a command using the feedback consumed by update() on this thread.
   bool write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command);
 
  private:
@@ -98,6 +108,7 @@ class Io {
 
   // Keep the consumer snapshots independent of subsequent DDS callbacks.
   unitree_hg::msg::dds_::LowState_ lowstate_{};
+  std::chrono::steady_clock::time_point lowstate_received_{};
   g1::MotorData motors_{};
   g1::JointState joint_state_{};
   bool has_joint_state_ = false;
