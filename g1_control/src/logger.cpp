@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -195,10 +196,24 @@ int main(int argc, char** argv) {
   // Validate the settings before opening the CSV or starting DDS.
   std::string network;
   std::string csv_path;
+  int history_buffer_size = 0;
+  std::string policy_checkpoint_path;
+  std::string policy_device;
+  std::vector<std::string> joint_names;
+  std::vector<float> natural_joint_pos;
+  std::vector<float> joint_p_gain;
+  std::vector<float> joint_d_gain;
   try {
     const YAML::Node config = YAML::LoadFile(config_path);
     load_setting(network, config, "network");
     load_setting(csv_path, config, "log_csv_path");
+    load_setting(history_buffer_size, config, "history_buffer_size");
+    load_setting(policy_checkpoint_path, config, "policy_checkpoint_path");
+    load_setting(policy_device, config, "policy_device");
+    load_setting(joint_names, config, "joint_names");
+    load_setting(natural_joint_pos, config, "natural_joint_pos");
+    load_setting(joint_p_gain, config, "joint_p_gain");
+    load_setting(joint_d_gain, config, "joint_d_gain");
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s: %s\n", config_path, error.what());
     return 1;
