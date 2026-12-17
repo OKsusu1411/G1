@@ -33,8 +33,8 @@ class Controller {
 
  private:
   void run_cycle();
-  FsmInput read_inputs(const Requests& requests);
-  SendResult send(const PolicyOutput& policy_output);
+  FsmInput read_inputs();  // without the requests of the operator
+  SendResult send(const PolicyOutput& policy_output, std::int64_t foreign_seen_ns);
 
   const Config config_;
   const bool hardware_;

@@ -1,6 +1,7 @@
 // The whole control loop against a fake robot, over real DDS on domain 1 / lo. One scenario per start:
 //   test_loopback normal|policy_faults|state_faults|foreign_command|stop_during_inference|direct_rl
 // The fake robot sends LowState at 500 Hz and records every LowCmd. The inference is a function of the test.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -36,7 +37,8 @@ struct World {
   std::atomic<bool> robot_on{true};
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
-  std::atomic<bool> inferring{false};
+  std::atomic<bool> inferring{false}, stop_chord{false};
+  std::atomic<int> episode_starts{0};  // observations as after a reset: empty history
   unitree::robot::ChannelPublisher<LowStateMsg> state{kLowStateTopic};
   unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
@@ -57,13 +59,17 @@ struct World {
     robot = std::thread([this] {
       auto next = std::chrono::steady_clock::now();
       for (std::uint32_t tick = 1;; ++tick) {
-        if (robot_on) state.Write(robot_message(tick));
+        LowStateMsg message = robot_message(tick);
+        if (stop_chord) message.wireless_remote()[2] = 0x20;  // L2
+        if (stop_chord) message.wireless_remote()[3] = 0x02;  // B
+        seal(message);
+        if (robot_on) state.Write(message);
         std::this_thread::sleep_until(next += std::chrono::milliseconds(2));
       }
     });
     ControllerOptions options;
     options.arm_into_rl = arm_into_rl;
-    controller = new Controller(config, options, [this](const std::vector<float>&) { return infer(); }, input);
+    controller = new Controller(config, options, [this](const std::vector<float>& o) { return infer(o); }, input);
     controller->start();
     loop = std::thread([this] {
       controller->run();
@@ -74,8 +80,10 @@ struct World {
   }
 
   // Marks the left elbow with a target that no other mode produces.
-  Action infer() {
+  Action infer(const std::vector<float>& observation) {
     ++inferences;
+    const bool empty = std::all_of(observation.begin() + 44, observation.begin() + 264, [](float v) { return v == 0; });
+    episode_starts += empty ? 1 : 0;
     inferring = true;
     wait_ms(inference_ms);
     inferring = false;
@@ -145,7 +153,9 @@ void normal(World& world) {
 
   world.input.handle_key(' ');
   world.expect_damping();
-  world.to_rl();  // a second episode works
+  CHECK(world.episode_starts == 1);
+  world.to_rl();  // a second episode works, and starts with a reset
+  CHECK(world.episode_starts == 2);
   const std::int64_t exit_start = now_ns();
   world.exit();
   wait_ms(50);
@@ -168,6 +178,11 @@ void policy_faults(World& world) {
   wait_ms(500);
   CHECK(world.last().policy());
   CHECK_NEAR(world.count() - start, 33, 4);
+  // Back to normal: the 17 lost cycles are not made up for
+  start = world.count();
+  world.inference_ms = 0;
+  wait_ms(200);
+  CHECK_NEAR(world.count() - start, 20, 2);
   // 40 ms: nothing is sent meanwhile, and the old target is never sent
   world.inference_ms = 40;
   wait_ms(30);
@@ -240,6 +255,19 @@ void stop_during_inference(World& world) {
   world.input.handle_key(' ');
   wait_ms(100);
   for (const auto& command : world.since(start)) CHECK(command.damping());  // not even the target being computed
+  world.expect_damping();
+
+  // the same with the stop of the remote, pressed for 4 ms during an inference
+  world.inference_ms = 0;
+  world.to_rl();
+  world.inference_ms = 8;
+  wait_ms(100);
+  for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
+  world.input.handle_key('f');
+  world.stop_chord = true;
+  wait_ms(4);
+  world.stop_chord = false;
+  wait_ms(50);
   world.expect_damping();
   world.exit();
 }

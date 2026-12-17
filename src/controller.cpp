@@ -61,7 +61,8 @@ void Controller::run_cycle() {
   record.start_ns = now_ns();
 
   // 1. Read the newest state and the requests of the operator. 2. Let the state machine decide.
-  const FsmInput input = read_inputs(input_.take_requests());
+  FsmInput input = read_inputs();
+  input.requests = input_.take_requests();
   std::uint32_t tick = input.robot.state.tick;
   fsm_.update(input);
 
@@ -89,23 +90,27 @@ void Controller::run_cycle() {
   SendResult result = SendResult::Failed;
   bool target_sent = false;
   if (fsm_.publishing()) {
-    FsmInput newest = read_inputs(input_.take_stop());
+    FsmInput newest = read_inputs();
+    newest.requests = input_.take_stop(newest.robot.stop_chord);
     newest.policy_error = policy_error;
     tick = newest.robot.state.tick;
     fsm_.recheck(newest);
     if (fsm_.publishing()) {
       const std::int64_t previous_write_ns = publisher_.last_write_ns();
-      result = send(policy_output);
+      result = send(policy_output, newest.last_foreign_ns);
       target_sent = fsm_.mode() == Mode::RL && result == SendResult::Sent;
       const std::int64_t write_ns = publisher_.last_write_ns();
-      if (previous_write_ns != 0) {
+      const bool written = write_ns != previous_write_ns;
+      if (written && previous_write_ns != 0) {
         const std::int64_t interval = write_ns - previous_write_ns;
         command_interval_.add(interval);
         jitter_.add(std::llabs(interval - static_cast<std::int64_t>(config_.control.period_s * 1e9)));
       }
-      record.state_age_ns = write_ns - input.robot.received_ns;
-      state_age_.add(record.state_age_ns);
-      if (hardware_) authority_age_.add(write_ns - newest.authority.checked_ns);
+      if (written) {
+        record.state_age_ns = write_ns - input.robot.received_ns;
+        state_age_.add(record.state_age_ns);
+      }
+      if (written && hardware_) authority_age_.add(write_ns - newest.authority.checked_ns);
       send_.add(now_ns() - send_start_ns);
     }
   }
@@ -139,9 +144,8 @@ void Controller::run_cycle() {
   log_.add(record);
 }
 
-FsmInput Controller::read_inputs(const Requests& requests) {
+FsmInput Controller::read_inputs() {
   FsmInput input;
-  input.requests = requests;
   input.robot = reader_.read();
   input.last_foreign_ns = publisher_.last_foreign_ns();
   if (hardware_) input.authority = motion_service_.latest();
@@ -149,18 +153,21 @@ FsmInput Controller::read_inputs(const Requests& requests) {
   return input;
 }
 
-SendResult Controller::send(const PolicyOutput& policy_output) {
+SendResult Controller::send(const PolicyOutput& policy_output, std::int64_t foreign_seen_ns) {
   SendResult result;
   if (fsm_.mode() == Mode::RL) {
-    result = publisher_.publish(fsm_.command(now_ns(), policy_output.q_target), fsm_.command_expires_ns());
+    result = publisher_.publish(fsm_.command(now_ns(), policy_output.q_target), foreign_seen_ns, fsm_.command_expires_ns());
+    if (result == SendResult::Sent) fsm_.command_sent();
     if (result == SendResult::Expired) {
       fsm_.command_expired(now_ns());  // -> Passive
-      result = publisher_.publish(fsm_.command(now_ns(), {}));
+      result = publisher_.publish(fsm_.command(now_ns(), {}), foreign_seen_ns);
     }
   } else {
-    result = publisher_.publish(fsm_.command(now_ns(), {}));
+    result = publisher_.publish(fsm_.command(now_ns(), {}), foreign_seen_ns);
   }
-  if (result == SendResult::Failed) ++write_errors_;  // nothing else can be done; the next cycle sends a new command
+  // ForeignCommand: nothing was sent, and the next cycle goes to Silent.
+  // Failed: nothing else can be done; the next cycle sends a new command.
+  if (result == SendResult::Failed) ++write_errors_;
   return result;
 }
 

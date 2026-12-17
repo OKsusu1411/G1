@@ -38,9 +38,9 @@ class OperatorInput {
   void request_exit() { exit_ = true; }
 
   // Both are called by the control loop. take_requests() returns everything since the last call. take_stop() returns
-  // only stop and exit; if one of them is set, activations that still wait are deleted.
+  // only stop and exit; if one of them is set, or `remote_stop`, activations that still wait are deleted.
   Requests take_requests();
-  Requests take_stop();
+  Requests take_stop(bool remote_stop);
 
   VelocityCommand velocity() const;
   std::string take_message();  // text for the operator after a velocity key
@@ -53,7 +53,7 @@ class OperatorInput {
 
   mutable std::mutex mutex_;  // protects the next four
   Requests activations_;
-  double vx_ = 0, wz_ = 0;
+  double vx_ = 0, vy_ = 0, wz_ = 0;  // vy has no key
   std::string message_;
 
   const std::array<double, 2> vx_range_, wz_range_;

@@ -66,10 +66,12 @@ void Fsm::update(const FsmInput& input) {
 void Fsm::recheck(const FsmInput& input) {
   const Finding finding = first_fault(input);
   if (finding.fault == Fault::None) return;
-  if (armed_now_) {  // nothing has been sent yet
+  if (armed_now_) {  // nothing has been sent yet: as if the arm key had never been pressed
     mode_ = Mode::Idle;
+    rl_entries_ = 0;
+    events_.clear();
     refuse("arm: " + finding.reason);
-    if (finding.fault == Fault::Exit) finished_ = true;
+    finished_ = input.requests.exit;
     return;
   }
   react(finding, input.now_ns);
@@ -83,7 +85,9 @@ Fsm::Finding Fsm::first_fault(const FsmInput& input) const {
   // 1. Another program commands the motors, or the motion service is active or silent. Times of reception are
   //    compared, not ages: a foreign command counts however late this cycle runs.
   if (input.last_foreign_ns != foreign_at_arming_ns_) return {Fault::AuthorityLost, "another LowCmd publisher"};
-  if (!motion_service_released(input)) return {Fault::AuthorityLost, "motion service not confirmed released"};
+  if (!motion_service_released(input) || input.authority.last_not_released_ns != not_released_at_arming_ns_) {
+    return {Fault::AuthorityLost, "motion service not confirmed released"};
+  }
 
   // 2. Exit. Once begun, the damping goes on whatever the robot state is.
   if (input.requests.exit || exiting_) return {Fault::Exit, "exit"};
@@ -96,7 +100,7 @@ Fsm::Finding Fsm::first_fault(const FsmInput& input) const {
   if (mode_ == Mode::RL) {
     if (!input.policy_error.empty()) return {Fault::PolicyError, "policy error: " + input.policy_error};
     if (input.now_ns > command_expires_ns()) {
-      return {Fault::PolicyError, entered_rl_ ? "first policy target too late" : "stale policy target"};
+      return {Fault::PolicyError, first_command_pending_ ? "first policy target too late" : "stale policy target"};
     }
   }
 
@@ -155,7 +159,7 @@ bool Fsm::motion_service_released(const FsmInput& input) const {
 
 std::int64_t Fsm::command_expires_ns() const {
   const std::int64_t expires = command_state_ns_ + to_ns(config_.control.command_timeout_s);
-  if (!entered_rl_) return expires;
+  if (!first_command_pending_) return expires;
   return std::min(expires, mode_start_ns_ + to_ns(config_.control.first_command_timeout_s));
 }
 
@@ -214,6 +218,7 @@ void Fsm::try_to_arm(const FsmInput& input) {
     return refuse("arm: bad orientation");
   }
   foreign_at_arming_ns_ = input.last_foreign_ns;
+  not_released_at_arming_ns_ = input.authority.last_not_released_ns;
   armed_now_ = true;
   if (arm_into_rl_) {
     enter_rl(input.now_ns, "armed (entry rl)");
@@ -225,6 +230,7 @@ void Fsm::try_to_arm(const FsmInput& input) {
 void Fsm::enter_rl(std::int64_t now_ns, const std::string& reason) {
   mode_start_ns_ = now_ns;
   entered_rl_ = true;
+  first_command_pending_ = true;
   ++rl_entries_;
   go(Mode::RL, reason);
 }

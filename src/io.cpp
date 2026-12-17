@@ -192,7 +192,7 @@ StateSnapshot StateReader::read() {
   latest_.reject_streak = current_streak_;  // a streak that is still running goes on
   latest_.longest_gap_ns = 0;
   latest_.wrong_mode = false;
-  latest_.stop_chord = false;
+  latest_.stop_chord = is_stop_chord(decode_gamepad(latest_.state.remote));  // still held
   return result;
 }
 

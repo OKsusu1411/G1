@@ -65,7 +65,7 @@ class ControllerLog {
   void run();
   void write(const CycleRecord& record);
 
-  static constexpr std::size_t kMaxWaiting = 1000;  // 10 s of records
+  static constexpr std::size_t kMaxWaiting = 1000;  // records (10 s), and also messages
 
   std::mutex mutex_;  // protects the next four
   std::condition_variable changed_;

@@ -22,15 +22,16 @@ std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowSta
 // Motor mode 1 (enabled) for the 23 joints; every other slot stays mode 0 with all values zero. CRC included.
 LowCmdMsg encode(const JointCommand& command);
 
-enum class SendResult { Sent, Failed, Expired };
+enum class SendResult { Sent, Failed, Expired, ForeignCommand };
 inline constexpr std::int64_t kNeverExpires = std::numeric_limits<std::int64_t>::max();
 
 class CommandPublisher {
  public:
   void start();  // opens the topic; the network must be open. Must never be destroyed afterwards
 
-  // Sends the command now. A command whose time is over is not sent: the clock is compared directly before the write.
-  SendResult publish(const JointCommand& command, std::int64_t expires_ns = kNeverExpires);
+  // Sends the command now. Not sent, checked directly before the write: a command whose time is over, and any command
+  // if another program has sent one since the caller looked (`foreign_seen_ns` = last_foreign_ns() at that time).
+  SendResult publish(const JointCommand& command, std::int64_t foreign_seen_ns, std::int64_t expires_ns = kNeverExpires);
 
   // Time directly before the last write; 0 = none yet. For the control loop only, like publish().
   std::int64_t last_write_ns() const { return last_write_ns_; }

@@ -55,6 +55,7 @@ struct Bench {
     for (int k = 0; k < 300; ++k) cycle();
     cycle([](auto& i) { i.requests.rl = true; });
     CHECK(fsm.mode() == Mode::RL);
+    fsm.command_sent();
     cycle();
     CHECK(fsm.mode() == Mode::RL && !fsm.entered_rl());
     events.clear();
@@ -162,6 +163,8 @@ int main() {
   fault_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive, "user stop");
   fault_in_rl([](auto& i) { i.robot.stop_chord = true; }, Mode::Passive, "user stop");
 
+  fault_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent, "motion service");  // over already
+
   // ---- Just inside the limits nothing happens
   {
     Bench bench(true);
@@ -196,7 +199,17 @@ int main() {
     bench.cycle([](auto& i) { i.requests.arm = true; }, {}, work_ms * kMs);
     CHECK((bench.fsm.mode() == Mode::RL) == (work_ms == 19));
     CHECK(bench.saw("first policy target too late") == (work_ms == 21));
+    CHECK(work_ms == 19 || (!bench.saw("IDLE ->") && bench.fsm.rl_entries() == 0));
     CHECK(work_ms == 19 || bench.fsm.mode() == Mode::Idle);  // nothing had been sent yet
+  }
+  for (bool first_write_fails : {false, true}) {  // the limit of 20 ms holds until a command has really left
+    Bench bench(false, true);
+    bench.cycle([](auto& i) { i.requests.arm = true; });
+    if (!first_write_fails) bench.fsm.command_sent();
+    bench.cycle();
+    CHECK(bench.fsm.mode() == Mode::RL);
+    bench.cycle();  // 21 ms after the entry
+    CHECK((bench.fsm.mode() == Mode::RL) == !first_write_fails);
   }
   {
     Bench bench;
@@ -285,6 +298,12 @@ int main() {
     const Change exit = [](auto& i) { i.requests.exit = true; };
     in_second_read ? bench.cycle([](auto& i) { i.requests.arm = true; }, exit) : bench.cycle(exit);
     CHECK(bench.fsm.finished() && !bench.fsm.publishing() && !bench.fsm.lost_authority());
+  }
+
+  {  // exit and another fault at the same time while arming
+    Bench bench;
+    bench.cycle([](auto& i) { i.requests.arm = true; }, [](auto& i) { i.requests.exit = true; i.last_foreign_ns = i.now_ns; });
+    CHECK(bench.fsm.finished() && bench.fsm.mode() == Mode::Idle);
   }
 
   // ---- Arming directly into RL: simulation only

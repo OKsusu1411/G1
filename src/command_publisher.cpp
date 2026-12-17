@@ -75,23 +75,21 @@ void CommandPublisher::start() {
   publisher_.InitChannel();
 }
 
-SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t expires_ns) {
+SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t foreign_seen_ns,
+                                     std::int64_t expires_ns) {
   const LowCmdMsg message = encode(command);
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    sent_.push_back(message.crc());  // before the write: the message can come back before Write returns
-  }
-  SendResult result = SendResult::Expired;
-  const std::int64_t now = now_ns();
-  if (now <= expires_ns) {
+    if (last_foreign_ns_ != foreign_seen_ns) return SendResult::ForeignCommand;
+    const std::int64_t now = now_ns();
+    if (now > expires_ns) return SendResult::Expired;
     last_write_ns_ = now;
-    result = publisher_.Write(message) ? SendResult::Sent : SendResult::Failed;
+    // Before the write, because the message can come back before Write returns. It stays also if Write reports a
+    // failure: nobody knows whether the message has left.
+    sent_.push_back(message.crc());
+    if (sent_.size() > kRemembered) sent_.pop_front();
   }
-
-  const std::lock_guard<std::mutex> lock(mutex_);
-  if (result != SendResult::Sent) sent_.pop_back();  // it never left, so it cannot come back
-  if (sent_.size() > kRemembered) sent_.pop_front();
-  return result;
+  return publisher_.Write(message) ? SendResult::Sent : SendResult::Failed;
 }
 
 void CommandPublisher::receive(const LowCmdMsg& message) {

@@ -50,7 +50,8 @@ class Fsm {
   // takes the arming back before a single command was sent.
   void recheck(const FsmInput& input);
 
-  // The command turned out to be too old at the last moment and was not sent: go to Passive.
+  // What became of the command of this cycle: it was sent, or it was too old at the last moment (-> Passive).
+  void command_sent() { first_command_pending_ = false; }
   void command_expired(std::int64_t now_ns);
 
   Mode mode() const { return mode_; }
@@ -91,9 +92,10 @@ class Fsm {
   bool finished_ = false, exiting_ = false, lost_authority_ = false;
   bool armed_now_ = false;   // this cycle left Idle and has not been confirmed by recheck()
   bool entered_rl_ = false;  // this cycle entered RL
+  bool first_command_pending_ = false;  // RL was entered, but none of its commands has been sent yet
   int rl_entries_ = 0;
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
-  std::int64_t foreign_at_arming_ns_ = 0;
+  std::int64_t foreign_at_arming_ns_ = 0, not_released_at_arming_ns_ = 0;
   std::int64_t command_state_ns_ = 0;  // reception time of the LowState used by the policy step of this cycle
   JointArray fixstand_start_q_{};
   std::vector<std::string> events_;

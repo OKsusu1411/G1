@@ -13,6 +13,7 @@ struct AuthorityStatus {
   std::int64_t checked_ns = 0;  // time of the last answer or failure; 0 = never asked
   bool answered = false;        // the service answered
   std::string active_mode;      // name of the active motion mode; empty = none
+  std::int64_t last_not_released_ns = 0;  // last time the answer was not "released"; 0 = never
   bool released() const { return answered && active_mode.empty(); }
 };
 

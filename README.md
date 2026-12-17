@@ -45,7 +45,7 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 ```
 
-정책 파일은 저장소에 없습니다. `checkpoint/agent_92000_mode10.onnx`로 복사합니다. 정책을 바꾸는 방법은 [docs/policy.md](docs/policy.md)에 있습니다.
+검증한 정책 파일은 저장소에 없습니다. 따로 받아 `checkpoint/agent_92000_mode10.onnx`로 복사합니다. 저장소에 있는 `checkpoint/agent_92000.onnx`는 이전 초안의 파일이며 사용하지 않습니다. 정책을 바꾸는 방법은 [docs/policy.md](docs/policy.md)에 있습니다.
 
 ## 시뮬레이션에서 실행
 

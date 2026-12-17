@@ -62,6 +62,13 @@ double positive(const YAML::Node& node, const std::string& name) {
   return value;
 }
 
+// Safety values. They are written in the file to be seen there, but a file with other values is refused: a change
+// needs its own evidence and review, and then also a change here.
+double reviewed(const YAML::Node& node, const std::string& name, double value) {
+  expect(number(node, name) == value, name + " must be " + std::to_string(value) + " (reviewed safety value)");
+  return value;
+}
+
 int integer(const YAML::Node& node, const std::string& name) {
   try {
     return node.as<int>();
@@ -189,10 +196,10 @@ Config Config::parse(const std::string& yaml_text) {
   const double frequency = positive(control["frequency_hz"], "control.frequency_hz");
   expect(frequency == 100, "control.frequency_hz must be 100 (the policy was trained at 100 Hz)");
   config.control.period_s = 1 / frequency;
-  config.control.state_timeout_s = positive(control["state_timeout_s"], "control.state_timeout_s");
-  config.control.command_timeout_s = positive(control["command_timeout_s"], "control.command_timeout_s");
+  config.control.state_timeout_s = reviewed(control["state_timeout_s"], "control.state_timeout_s", 0.02);
+  config.control.command_timeout_s = reviewed(control["command_timeout_s"], "control.command_timeout_s", 0.03);
   config.control.first_command_timeout_s =
-      positive(control["first_command_timeout_s"], "control.first_command_timeout_s");
+      reviewed(control["first_command_timeout_s"], "control.first_command_timeout_s", 0.02);
 
   read_joints(root["joints"], config);
   // Machine type 10 is the robot with the stronger hip-pitch gear. This catches the parameters of type 4 (88 N m).
@@ -202,10 +209,10 @@ Config Config::parse(const std::string& yaml_text) {
 
   const auto fsm = checked_map(root["fsm"], "fsm",
                                {"passive_kd", "fixstand_duration_s", "max_tilt_rad", "exit_damping_s"});
-  config.fsm.passive_kd = positive(fsm["passive_kd"], "fsm.passive_kd");
-  config.fsm.fixstand_duration_s = positive(fsm["fixstand_duration_s"], "fsm.fixstand_duration_s");
-  config.fsm.max_tilt_rad = positive(fsm["max_tilt_rad"], "fsm.max_tilt_rad");
-  config.fsm.exit_damping_s = positive(fsm["exit_damping_s"], "fsm.exit_damping_s");
+  config.fsm.passive_kd = reviewed(fsm["passive_kd"], "fsm.passive_kd", 3);
+  config.fsm.fixstand_duration_s = reviewed(fsm["fixstand_duration_s"], "fsm.fixstand_duration_s", 3);
+  config.fsm.max_tilt_rad = reviewed(fsm["max_tilt_rad"], "fsm.max_tilt_rad", 1);
+  config.fsm.exit_damping_s = reviewed(fsm["exit_damping_s"], "fsm.exit_damping_s", 2);
   return config;
 }
 

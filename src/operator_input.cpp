@@ -36,7 +36,8 @@ OperatorInput::OperatorInput(const PolicyConfig& policy, const std::string& velo
   if (!inside(value[0], policy.vx) || !inside(value[1], policy.vy) || !inside(value[2], policy.wz)) {
     throw std::runtime_error("velocity command '" + velocity + "' is outside the training range");
   }
-  vx_ = value[0];  // vy is always 0: the policy was trained without sideways commands, and the range check enforces it
+  vx_ = value[0];
+  vy_ = value[1];
   wz_ = value[2];
 }
 
@@ -62,7 +63,7 @@ bool OperatorInput::handle_key(char key) {
   vx_ = std::clamp(vx_, vx_range_[0], vx_range_[1]);
   wz_ = std::clamp(wz_, wz_range_[0], wz_range_[1]);
   char text[64];
-  std::snprintf(text, sizeof text, "command vx %.2f vy 0.00 wz %.2f", vx_, wz_);
+  std::snprintf(text, sizeof text, "command vx %.2f vy %.2f wz %.2f", vx_, vy_, wz_);
   message_ = text;
   return true;
 }
@@ -75,18 +76,18 @@ Requests OperatorInput::take_requests() {
   return requests;
 }
 
-Requests OperatorInput::take_stop() {
+Requests OperatorInput::take_stop(bool remote_stop) {
   const std::lock_guard<std::mutex> lock(mutex_);
   Requests requests;
   requests.stop = stop_.exchange(false);
   requests.exit = exit_.exchange(false);
-  if (requests.stop || requests.exit) activations_ = {};
+  if (requests.stop || requests.exit || remote_stop) activations_ = {};
   return requests;
 }
 
 VelocityCommand OperatorInput::velocity() const {
   const std::lock_guard<std::mutex> lock(mutex_);
-  return {static_cast<float>(vx_), 0.0F, static_cast<float>(wz_)};
+  return {static_cast<float>(vx_), static_cast<float>(vy_), static_cast<float>(wz_)};
 }
 
 std::string OperatorInput::take_message() {

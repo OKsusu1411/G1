@@ -76,7 +76,7 @@ void ControllerLog::stop() {
 void ControllerLog::message(const std::string& text) {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    messages_.push_back(text);
+    if (messages_.size() < kMaxWaiting) messages_.push_back(text);  // else: the terminal is stuck
   }
   changed_.notify_one();
 }
@@ -107,11 +107,11 @@ void ControllerLog::run() {
     }
     for (const auto& text : messages) std::printf("g1_ctrl: %s\n", text.c_str());
 
-    // While the control loop hangs in the inference or in DDS it cannot send or report anything: say so from here.
+    // While the control loop hangs in the inference or in DDS it cannot send a new command or report anything: say so from here.
     const std::int64_t last_cycle = last_cycle_ns_;
     const bool stalled = !quit && last_cycle != 0 && now_ns() - last_cycle > 100'000'000;
     if (stalled && !stall_reported) {
-      std::printf("g1_ctrl: WARNING: the control loop is blocked, NOTHING IS SENT, keys have no effect\n");
+      std::printf("g1_ctrl: WARNING: the control loop is blocked: no new command, no stop\n");
     }
     stall_reported = stalled;
     std::fflush(stdout);

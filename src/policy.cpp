@@ -56,12 +56,11 @@ const std::vector<float>& ObservationBuilder::step(const RobotState& state, cons
     for (std::size_t i = 0; i < agent.joints.size(); ++i) {
       observation_.push_back(previous_action_[agent.first_action + i]);
     }
-    const std::vector<float> frame(observation_.begin() + frame_start, observation_.end());
-
+    const auto frame_size = static_cast<std::ptrdiff_t>(observation_.size()) - frame_start;
     observation_.insert(observation_.end(), agent.history.begin(), agent.history.end());
-    // drop the oldest frame, append the current one
-    agent.history.erase(agent.history.begin(), agent.history.begin() + static_cast<std::ptrdiff_t>(frame.size()));
-    agent.history.insert(agent.history.end(), frame.begin(), frame.end());
+    // history: drop the oldest frame, append the current one
+    std::copy(agent.history.begin() + frame_size, agent.history.end(), agent.history.begin());
+    std::copy_n(observation_.begin() + frame_start, frame_size, agent.history.end() - frame_size);
   }
   return observation_;
 }
@@ -107,6 +106,7 @@ OnnxRunner::OnnxRunner(const PolicyConfig& config)
   if (session_.GetOutputNameAllocated(0, allocator).get() != output_) throw std::runtime_error("onnx: output name");
   check_tensor(session_.GetInputTypeInfo(0), observation_size_, "input");
   check_tensor(session_.GetOutputTypeInfo(0), kJoints, "output");
+  run(std::vector<float>(static_cast<std::size_t>(observation_size_)));  // the first run is slow: not in the loop
 }
 
 Action OnnxRunner::run(const std::vector<float>& observation) {
@@ -151,11 +151,12 @@ PolicyOutput Policy::step(const RobotState& state, const VelocityCommand& comman
   output.observation_ns = built - start;
   output.inference_ns = now_ns() - built;
 
-  if (!std::all_of(output.action.begin(), output.action.end(), [](float a) { return std::isfinite(a); })) {
+  // Every target depends on one action, so this finds a NaN in the action as well as an overflow in the scaling.
+  output.q_target = action_to_target(config_, output.action);
+  if (!std::all_of(output.q_target.begin(), output.q_target.end(), [](float q) { return std::isfinite(q); })) {
     throw std::runtime_error("non-finite action");
   }
   observation_.set_previous_action(output.action);  // raw, before scaling, as in the training
-  output.q_target = action_to_target(config_, output.action);
   return output;
 }
 

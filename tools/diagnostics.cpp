@@ -56,7 +56,7 @@ void report(const g1::Config& config, const g1::StateSnapshot& robot, const g1::
        int{newest.mode_machine()}, int{g1::kModeMachine});
   line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
        int{newest.mode_pr()}, int{g1::kModePr});
-  line(verdict(counters.rejected_total() == 0), "validity", "%u valid, %u rejected%s%s", counters.accepted,
+  line(verdict(counters.accepted > 0 && counters.rejected_total() == 0), "validity", "%u valid, %u rejected%s%s", counters.accepted,
        counters.rejected_total(), counters.rejected_total() > 0 ? ", last reason: " : "",
        counters.rejected_total() > 0 ? g1::to_string(robot.last_reject) : "");
   if (robot.received_ns == 0) return;  // nothing valid to look at
@@ -110,7 +110,7 @@ void report(const g1::Config& config, const g1::StateSnapshot& robot, const g1::
        static_cast<unsigned long long>(commands));
   if (!hardware) {
     line("info", "motion service", "not asked in simulation");
-  } else if (!service.answered) {
+  } else if (!service.answered || g1::now_ns() - service.checked_ns > 1'000'000'000) {
     line(verdict(false), "motion service", "no answer");
   } else {
     line(verdict(service.active_mode.empty()), "motion service", "active mode: %s",

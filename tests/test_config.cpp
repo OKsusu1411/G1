@@ -60,9 +60,15 @@ int main() {
   CHECK_REFUSED(Config::parse(with("state_timeout_s: 0.02 ", "state_timeout: 0.02 ")), "control.state_timeout");
   CHECK_REFUSED(Config::parse(with("state_timeout_s: 0.02 ", "")), "missing key control.state_timeout_s");
   CHECK_REFUSED(Config::parse(with("command_timeout_s: 0.03", "command_timeout_s: .inf")), "command_timeout_s is not finite");
-  CHECK_REFUSED(Config::parse(with("command_timeout_s: 0.03", "command_timeout_s: -0.03")), "command_timeout_s must be > 0");
+  CHECK_REFUSED(Config::parse(with("command_timeout_s: 0.03", "command_timeout_s: -0.03")), "command_timeout_s must be 0.03");
   CHECK_REFUSED(Config::parse(with("passive_kd: 3.0", "passive_kd: soft")), "passive_kd is not a number");
   CHECK_REFUSED(Config::parse(with("passive_kd: 3.0", "passive_kd: 3.0\n  passive_kd: 4.0")), "duplicate key fsm.passive_kd");
+  CHECK_REFUSED(Config::parse(with("state_timeout_s: 0.02", "state_timeout_s: 2")), "reviewed safety value");
+  CHECK_REFUSED(Config::parse(with("first_command_timeout_s: 0.02", "first_command_timeout_s: 2")), "reviewed safety value");
+  CHECK_REFUSED(Config::parse(with("max_tilt_rad: 1.0", "max_tilt_rad: 4.0")), "reviewed safety value");
+  CHECK_REFUSED(Config::parse(with("passive_kd: 3.0", "passive_kd: 30.0")), "reviewed safety value");
+  CHECK_REFUSED(Config::parse(with("fixstand_duration_s: 3.0", "fixstand_duration_s: 0.1")), "reviewed safety value");
+  CHECK_REFUSED(Config::parse(with("exit_damping_s: 2.0", "exit_damping_s: 0.1")), "reviewed safety value");
   CHECK_REFUSED(Config::parse(with("slot: 22,", "slot: 23,")), "right_shoulder_pitch_joint.slot");
   CHECK_REFUSED(Config::parse(with("name: left_hip_pitch_joint,", "name: right_hip_pitch_joint,")), "must be left_hip_pitch_joint");
   CHECK_REFUSED(Config::parse(with("effort_limit: 139.0", "effort_limit: 88.0")), "hip pitch effort_limit");

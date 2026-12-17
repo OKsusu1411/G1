@@ -10,6 +10,7 @@ robot:
   mode_pr: 0           # 0 = ankles in pitch / roll coordinates (1 = motor A / B, not used)
   hardware_domain: 0   # DDS domain of the robot. Simulation is fixed to domain 1 on lo, in the code
 
+# The timeouts and all values of `fsm` are reviewed safety values: the controller refuses others.
 control:
   frequency_hz: 100               # one cycle = read state, one policy step, send command
   state_timeout_s: 0.02           # no valid LowState for longer: damping

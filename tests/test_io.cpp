@@ -105,9 +105,13 @@ int main() {
   seal(chord);
   reader.receive(chord);
   reader.receive(good);
-  CHECK(reader.read().stop_chord);
+  CHECK(reader.read().stop_chord);  // a short press
   CHECK(!reader.read().stop_chord);
-  CHECK(reader.counters().accepted == 8 && reader.counters().rejected_total() == 7);
+  reader.receive(chord);
+  CHECK(reader.read().stop_chord && reader.read().stop_chord);  // held
+  reader.receive(good);
+  reader.read();
+  CHECK(reader.counters().accepted == 10 && reader.counters().rejected_total() == 7);
 
   // ---- Remote
   std::array<std::uint8_t, 40> packet{};
@@ -152,7 +156,7 @@ int main() {
   open_simulation_network();
   auto& publisher = *new CommandPublisher;  // never destroyed, see command_publisher.hpp
   publisher.start();
-  CHECK(publisher.publish(command) == SendResult::Sent);
+  CHECK(publisher.publish(command, 0) == SendResult::Sent);
   const std::int64_t first_write = publisher.last_write_ns();
   CHECK(first_write != 0);
   wait_ms(50);
@@ -161,17 +165,22 @@ int main() {
 
   JointCommand late = command;
   late.q[0] = 9;
-  CHECK(publisher.publish(late, now_ns() - 1) == SendResult::Expired);
+  CHECK(publisher.publish(late, 0, now_ns() - 1) == SendResult::Expired);
   CHECK(publisher.last_write_ns() == first_write);
-  CHECK(publisher.publish(late, now_ns() + 1'000'000'000) == SendResult::Sent);
+  CHECK(publisher.publish(late, 0, now_ns() + 1'000'000'000) == SendResult::Sent);
   for (int i = 0; i < 12; ++i) {
     late.q[0] = static_cast<float>(20 + i);
-    publisher.publish(late);
+    publisher.publish(late, 0);
   }
   wait_ms(50);
   CHECK(publisher.last_foreign_ns() == 0);
   publisher.receive(sent);  // the 14th newest message: too old to be ours
-  CHECK(publisher.last_foreign_ns() != 0);
+  const std::int64_t foreign = publisher.last_foreign_ns();
+  CHECK(foreign != 0);
+  const std::int64_t last_write = publisher.last_write_ns();
+  CHECK(publisher.publish(command, 0) == SendResult::ForeignCommand);  // decided before the foreign command came
+  CHECK(publisher.last_write_ns() == last_write);
+  CHECK(publisher.publish(command, foreign) == SendResult::Sent);
 
   std::printf("test_io: %d checks, %d failures\n", g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);

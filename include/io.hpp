@@ -58,7 +58,7 @@ struct StateSnapshot {
   Reject last_reject = Reject::None;  // reason of the newest rejected message, kept until the next one
   std::int64_t longest_gap_ns = 0;  // longest time between two valid messages
   bool wrong_mode = false;          // a message with correct CRC came from another machine type or PR mode
-  bool stop_chord = false;          // L2 + B was pressed on the remote
+  bool stop_chord = false;          // L2 + B was or is pressed on the remote
 };
 
 // Receives LowState and keeps the newest valid sample. Callbacks run in SDK threads; read() returns a copy.
