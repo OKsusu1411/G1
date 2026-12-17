@@ -1,9 +1,13 @@
-// Confirmation of hardware mode, keys. Everything in-process: no program is started here, and
+// Confirmation of hardware mode, console, keys. Everything in-process: no program is started here, and
 // hardware mode is never entered.
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <sstream>
 
 #include "check.hpp"
 #include "config.hpp"
+#include "controller.hpp"
 #include "operator_input.hpp"
 
 using namespace g1;
@@ -21,6 +25,31 @@ int main() {
   CHECK(!confirms("HARDWARE \n", true));
   CHECK(!confirms("yes\n", true));
 
+  // ---- Output of the control loop: never to a file in hardware mode, where a write could wait for the disk
+  const auto console_for = [](const char* output, bool hardware) {
+    const int original = dup(STDOUT_FILENO);
+    const int file = open(output, O_WRONLY);
+    dup2(file, STDOUT_FILENO);
+    close(file);
+    std::string result;
+    try {
+      const int console = open_console(hardware);
+      result = (fcntl(console, F_GETFL) & O_NONBLOCK) != 0 ? "non-blocking" : "blocking";
+      if (console != STDOUT_FILENO) close(console);
+    } catch (const std::runtime_error&) {
+      result = "refused";
+    }
+    dup2(original, STDOUT_FILENO);
+    close(original);
+    return result;
+  };
+  const std::string file = write_file("g1_test_output", "");
+  CHECK(console_for(file.c_str(), true) == "refused");
+  CHECK(console_for(file.c_str(), false) == "blocking");
+  CHECK(console_for("/dev/null", true) == "non-blocking");
+  std::filesystem::remove(file);
+
+  // ---- Keys
   const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
   OperatorInput input(config);
   CHECK(input.velocity().vx == 0 && input.velocity().vy == 0 && input.velocity().wz == 0);

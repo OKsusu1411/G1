@@ -61,7 +61,9 @@ void load_array(std::array<T, size>& values, const YAML::Node& file, const std::
 inline Config load_config(const std::string& path) {
   YAML::Node file;
   try {
-    file = YAML::LoadFile(path);
+    const auto documents = YAML::LoadAllFromFile(path);
+    require(documents.size() == 1, path + " must be one document");  // others would silently be ignored
+    file = documents[0];
   } catch (const YAML::Exception& error) {
     throw std::runtime_error("config: cannot read " + path + ": " + error.what());
   }

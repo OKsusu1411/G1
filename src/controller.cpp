@@ -14,16 +14,6 @@
 namespace g1 {
 namespace {
 
-// Where the control loop prints: a terminal or a pipe is opened a second time without blocking, so that a write never
-// waits for a reader. (O_NONBLOCK on standard output itself would also change it for the shell.) A file has no reader.
-int open_console() {
-  struct stat output {};
-  if (fstat(STDOUT_FILENO, &output) == 0 && S_ISREG(output.st_mode)) return STDOUT_FILENO;
-  const int console = open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY);
-  if (console < 0) throw std::runtime_error("standard output must be a terminal, a pipe or a file");
-  return console;
-}
-
 // A line that cannot be written at once is lost.
 void print_line(int console, const std::string& text) {
   const std::string line = "g1_ctrl: " + text.substr(0, 1000) + "\n";
@@ -32,8 +22,18 @@ void print_line(int console, const std::string& text) {
 
 }  // namespace
 
+int open_console(bool hardware) {
+  struct stat output {};
+  const bool known = fstat(STDOUT_FILENO, &output) == 0;
+  if (known && S_ISREG(output.st_mode) && !hardware) return STDOUT_FILENO;
+  const bool can_be_non_blocking = known && (S_ISCHR(output.st_mode) || S_ISFIFO(output.st_mode));
+  const int console = can_be_non_blocking ? open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY) : -1;
+  if (console < 0) throw std::runtime_error("standard output must be a terminal or a pipe, in simulation also a file");
+  return console;
+}
+
 Controller::Controller(const Config& config, Policy::Inference inference, OperatorInput& input)
-    : config_(config), input_(input), console_(open_console()), fsm_(config), policy_(config, std::move(inference)) {}
+    : config_(config), input_(input), console_(open_console(config.hardware)), fsm_(config), policy_(config, std::move(inference)) {}
 
 void Controller::start() {
   reader_.start();

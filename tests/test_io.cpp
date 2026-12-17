@@ -187,9 +187,10 @@ int main() {
   CHECK(foreign != 0);
   late.q[0] = kMustNotBeSent;
   CHECK(publisher.publish(late, 0, valid) == SendResult::ForeignCommand);  // decided before the foreign command came
-  CHECK(publisher.publish(command, foreign, valid) == SendResult::Sent);
-  wait_ms(100);
-  CHECK(newest == command.q[0] && !wrong_one_sent);  // the last one has arrived, so nothing is still on the way
+  late.q[0] = 78;
+  CHECK(publisher.publish(late, foreign, valid) == SendResult::Sent);
+  for (int i = 0; i < 100 && newest != 78; ++i) wait_ms(10);
+  CHECK(newest == 78 && !wrong_one_sent);  // the last one has arrived, so nothing is still on the way
 
   std::printf("test_io: %d checks, %d failures\n", g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);

@@ -15,6 +15,11 @@
 
 namespace g1 {
 
+// Descriptor for the messages of the control loop: a terminal or a pipe is opened a second time without blocking, so that
+// a write never waits. (O_NONBLOCK on standard output itself would also change it for the shell.) Writing to a file can
+// wait for the disk: only in simulation. Throws if that is not possible.
+int open_console(bool hardware);
+
 // Must never be destroyed once start() was called: callbacks of the SDK use it. End the program with finish_process().
 class Controller {
  public:
