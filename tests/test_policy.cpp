@@ -83,8 +83,10 @@ int main() {
   odd.policy_path = "/nonexistent.onnx";
   CHECK_REFUSED(OnnxRunner(odd), "nonexistent.onnx");
   odd = config;
-  odd.history_length = 4;
-  CHECK_REFUSED(OnnxRunner(odd), "invalid dimensions for input");  // ONNX Runtime compares the tensors itself
+  for (int wrong : {0, 4, 6}) {  // ONNX Runtime compares the tensors itself
+    odd.history_length = wrong;
+    CHECK_REFUSED(OnnxRunner(odd), "invalid dimensions for input");
+  }
   // Files that are not the expected network: damaged, or the same network with another tensor name.
   const std::string network = read_file(config.policy_path);
   odd = config;

@@ -53,6 +53,8 @@ std::uint32_t message_crc(const LowCmdMsg& message) {
   return crc32_core(words.data(), static_cast<std::uint32_t>(words.size() - 1));
 }
 
+// Joint order -> motor slots. The slots without a motor stay zero with mode 0 (disabled), so nothing is ever commanded
+// there. mode_machine and mode_pr say how the slots and the ankle angles are meant; the CRC covers all of it.
 LowCmdMsg encode(const JointCommand& command) {
   LowCmdMsg message;  // all zero
   message.mode_pr(kModePr);

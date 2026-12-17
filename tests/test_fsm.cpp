@@ -299,7 +299,7 @@ int main() {
   }
 
   // ---- Arming
-  refused_arming([](auto& i) { i.robot.received_ns = 0; }, {}, "no valid message");
+  refused_arming([](auto& i) { i.robot.received_ns = 0; }, {}, "none received");
   refused_arming([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, {}, "no valid message");
   refused_arming([](auto& i) { i.robot.wrong_mode = true; }, {}, "wrong mode_machine");
   refused_arming([](auto& i) { i.robot.stop_chord = true; }, {}, "stop is pressed");
@@ -313,7 +313,9 @@ int main() {
     Bench bench;
     bench.cycle([](auto& i) { i.requests.arm = i.requests.stop = true; });
     CHECK(bench.fsm.mode() == Mode::Idle);  // stop wins
-    bench.cycle([](auto& i) { i.requests.arm = true; i.last_foreign_ns = i.now_ns - 499 * kMs; });
+    const std::int64_t recent = bench.now + 10 * kMs - 499 * kMs;  // the same one in both reads
+    bench.cycle([=](auto& i) { i.requests.arm = true; i.last_foreign_ns = recent; },
+                [=](auto& i) { i.last_foreign_ns = recent; });
     CHECK(bench.fsm.mode() == Mode::Idle && bench.saw("refused: arm: another LowCmd publisher"));
     const std::int64_t foreign = bench.now - 600 * kMs;  // quiet for longer than 0.5 s
     const Change old = [=](auto& i) { i.last_foreign_ns = foreign; };

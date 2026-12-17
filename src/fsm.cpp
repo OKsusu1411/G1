@@ -139,8 +139,8 @@ std::string Fsm::state_problem(const FsmInput& input) const {
   const StateSnapshot& robot = input.robot;
   if (robot.wrong_mode) return "wrong mode_machine or mode_pr";
   if (robot.reject_streak >= kMaxRejectStreak) return std::string("invalid messages, ") + to_string(robot.last_reject);
-  // Before the first message received_ns is 0, which is too old as well. The gap finds an interruption that was already
-  // over when this cycle looked.
+  if (robot.received_ns == 0) return "none received";
+  // The gap finds an interruption that was already over when this cycle looked.
   const std::int64_t longest_silence = std::max(input.now_ns - robot.received_ns, robot.longest_gap_ns);
   if (longest_silence > kStateTimeoutNs) return "no valid message for 20 ms";
   return "";
