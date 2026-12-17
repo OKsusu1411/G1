@@ -9,6 +9,12 @@
 namespace g1 {
 namespace {
 
+// Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs in io.hpp.
+constexpr double kMaxTiltRad = 1;               // FixStand and RL: more than this from upright is a fault
+constexpr double kFixStandDurationS = 3;        // time to reach the default pose; RL is possible afterwards
+constexpr double kExitDampingS = 2;             // damping before the program ends
+constexpr double kCommandTimeoutS = 0.03;       // an RL command is not sent if the state behind it is older
+constexpr double kFirstCommandTimeoutS = 0.02;  // the first RL command must be sent this soon after RL entry
 constexpr std::int64_t kForeignQuietNs = 500'000'000;       // arming: no foreign LowCmd for this long
 constexpr std::int64_t kAuthorityMaxAgeNs = 1'000'000'000;  // the answer of the motion service must be this fresh
 constexpr int kMaxRejectStreak = 3;                         // this many invalid LowStates in a row are a fault
@@ -79,8 +85,8 @@ void Fsm::recheck(const FsmInput& input) {
   decision_expires_ns_ = kNeverExpires;
   const auto until = [this](std::int64_t time_ns) { decision_expires_ns_ = std::min(decision_expires_ns_, time_ns); };
   if (hardware_) until(input.authority.checked_ns + kAuthorityMaxAgeNs);
-  if (exiting_) until(exit_start_ns_ + to_ns(config_.fsm.exit_damping_s));
-  if (finding.fault == Fault::None) until(input.robot.received_ns + to_ns(config_.control.state_timeout_s));
+  if (exiting_) until(exit_start_ns_ + to_ns(kExitDampingS));
+  if (finding.fault == Fault::None) until(input.robot.received_ns + kStateTimeoutNs);
   if (mode_ == Mode::RL) until(target_expires_ns());
   // After a fault only damping is possible, and for that the age of the robot state does not matter.
 }
@@ -112,7 +118,7 @@ Fsm::Finding Fsm::first_fault(const FsmInput& input) const {
 
   // 5. The robot is falling. Passive stays possible in any orientation.
   const bool active = mode_ == Mode::FixStand || mode_ == Mode::RL;
-  if (active && tilt(input.robot.state.quaternion) > config_.fsm.max_tilt_rad) {
+  if (active && tilt(input.robot.state.quaternion) > kMaxTiltRad) {
     return {Fault::Tilted, "bad orientation"};
   }
 
@@ -134,7 +140,7 @@ void Fsm::react(const Finding& finding, std::int64_t now_ns) {
       exit_start_ns_ = now_ns;
       events_.push_back("exit requested: damping, then stop");
       go(Mode::Passive, "exit");
-    } else if (now_ns - exit_start_ns_ >= to_ns(config_.fsm.exit_damping_s)) {
+    } else if (now_ns - exit_start_ns_ >= to_ns(kExitDampingS)) {
       events_.push_back("exit sequence complete; publishing stopped");
       mode_ = Mode::Silent;
       finished_ = true;
@@ -146,15 +152,14 @@ void Fsm::react(const Finding& finding, std::int64_t now_ns) {
 
 std::string Fsm::state_problem(const FsmInput& input) const {
   const StateSnapshot& robot = input.robot;
-  const std::int64_t timeout = to_ns(config_.control.state_timeout_s);
   const std::string last_reject = std::string("last rejected: ") + to_string(robot.last_reject);
   if (robot.wrong_mode) return last_reject;
   if (robot.reject_streak >= kMaxRejectStreak) return std::to_string(robot.reject_streak) + " rejected, " + last_reject;
   if (robot.received_ns == 0) {
     return robot.last_reject == Reject::None ? "none received" : "none valid, " + last_reject;
   }
-  if (input.now_ns - robot.received_ns > timeout) return "last one is " + milliseconds(input.now_ns - robot.received_ns) + " old";
-  if (robot.longest_gap_ns > timeout) return "gap of " + milliseconds(robot.longest_gap_ns);
+  if (input.now_ns - robot.received_ns > kStateTimeoutNs) return "last one is " + milliseconds(input.now_ns - robot.received_ns) + " old";
+  if (robot.longest_gap_ns > kStateTimeoutNs) return "gap of " + milliseconds(robot.longest_gap_ns);
   return "";
 }
 
@@ -164,9 +169,9 @@ bool Fsm::motion_service_released(const FsmInput& input) const {
 }
 
 std::int64_t Fsm::target_expires_ns() const {
-  const std::int64_t expires = command_state_ns_ + to_ns(config_.control.command_timeout_s);
+  const std::int64_t expires = command_state_ns_ + to_ns(kCommandTimeoutS);
   if (!first_command_pending_) return expires;
-  return std::min(expires, mode_start_ns_ + to_ns(config_.control.first_command_timeout_s));
+  return std::min(expires, mode_start_ns_ + to_ns(kFirstCommandTimeoutS));
 }
 
 // ------------------------------------------------------------------------------------------------ operator's requests
@@ -184,7 +189,7 @@ void Fsm::operator_requests(const FsmInput& input) {
 
     case Mode::Passive:
       if (requests.fixstand) {
-        if (tilt(input.robot.state.quaternion) > config_.fsm.max_tilt_rad) {
+        if (tilt(input.robot.state.quaternion) > kMaxTiltRad) {
           refuse("FixStand: bad orientation");
         } else {
           fixstand_start_q_ = input.robot.state.q;
@@ -198,7 +203,7 @@ void Fsm::operator_requests(const FsmInput& input) {
 
     case Mode::FixStand:  // the orientation has been checked in this cycle already
       if (requests.rl) {
-        if (input.now_ns - mode_start_ns_ < to_ns(config_.fsm.fixstand_duration_s)) {
+        if (input.now_ns - mode_start_ns_ < to_ns(kFixStandDurationS)) {
           refuse("RL: FixStand not finished");
         } else {
           enter_rl(input.now_ns, "user");
@@ -220,7 +225,7 @@ void Fsm::try_to_arm(const FsmInput& input) {
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
     return refuse("arm: another LowCmd publisher");
   }
-  if (arm_into_rl_ && tilt(input.robot.state.quaternion) > config_.fsm.max_tilt_rad) {
+  if (arm_into_rl_ && tilt(input.robot.state.quaternion) > kMaxTiltRad) {
     return refuse("arm: bad orientation");
   }
   foreign_at_arming_ns_ = input.last_foreign_ns;
@@ -255,7 +260,7 @@ JointCommand Fsm::command(std::int64_t now_ns, const JointArray& q_target) const
   switch (mode_) {
     case Mode::FixStand: {
       const double elapsed_s = static_cast<double>(now_ns - mode_start_ns_) * 1e-9;
-      return make_fixstand_command(config_, fixstand_start_q_, elapsed_s / config_.fsm.fixstand_duration_s);
+      return make_fixstand_command(config_, fixstand_start_q_, elapsed_s / kFixStandDurationS);
     }
     case Mode::RL:
       return make_policy_command(config_, q_target);
@@ -264,7 +269,7 @@ JointCommand Fsm::command(std::int64_t now_ns, const JointArray& q_target) const
     case Mode::Silent:
       break;
   }
-  return make_passive_command(config_);
+  return make_passive_command();
 }
 
 }  // namespace g1

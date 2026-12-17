@@ -1,7 +1,13 @@
-// Robot and policy configuration: config/g1_23dof.yaml, read once at start and checked completely.
+// Configuration of robot and policy: config/g1_23dof.yaml, read once at start. Field names = keys of the file.
 #pragma once
 
+#include <yaml-cpp/yaml.h>
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -9,52 +15,94 @@
 
 namespace g1 {
 
-struct JointConfig {
-  std::string name;
-  double q_default = 0;       // default pose [rad]; the policy's actions are offsets from it
-  double kp = 0, kd = 0;      // gains of the training, sent to the motors in FixStand and RL
-  double effort_limit = 0;    // [N m]   training value, for information: nothing here limits torque
-  double velocity_limit = 0;  // [rad/s] training value, for information
-  std::array<double, 2> position_limit{};  // [rad] for information: targets are not clamped (decision O12)
-};
-
-struct ControlConfig {
-  double period_s = 0;                 // 1 / frequency_hz; one policy step per control cycle
-  double state_timeout_s = 0;          // LowState older than this, or a gap longer than this: fault
-  double command_timeout_s = 0;        // an RL command is not sent if the state behind it is older than this
-  double first_command_timeout_s = 0;  // the first RL command must be sent this soon after RL entry
-};
-
-struct PolicyConfig {
-  std::string onnx, sha256, training_spec;  // file paths are relative to the configuration file
-  std::string input, output;                // tensor names
-  int obs_arm = 0, obs_leg = 0;             // observation entries per agent
-  std::vector<int> arm_joints, leg_joints;  // policy order as indices into Config::joints (named in the file)
-  int history = 0;                          // earlier frames per agent, besides the current one
-  double action_scale = 0, phase_period_s = 0;
-  std::array<double, 2> vx{}, vy{}, wz{};   // command ranges of the training
-  int obs_size() const { return obs_arm + obs_leg; }
-};
-
-struct FsmConfig {
-  double passive_kd = 0, fixstand_duration_s = 0, max_tilt_rad = 0, exit_damping_s = 0;
-};
-
 struct Config {
-  int mode_machine = 0, mode_pr = 0, hardware_domain = 0;
-  ControlConfig control;
-  std::array<JointConfig, kJoints> joints;  // same order as kJointSlots
-  PolicyConfig policy;
-  FsmConfig fsm;
+  double control_frequency_hz = 0;
 
-  // Both throw std::runtime_error that names the field for anything missing, unknown or inconsistent.
-  static Config load(const std::string& path);
-  static Config parse(const std::string& yaml_text);
+  JointArray default_joint_pos{};  // [rad]       the policy's actions are offsets from it
+  JointArray joint_stiffness{};    // [N m/rad]   kp, sent to the motors in FixStand and RL
+  JointArray joint_damping{};      // [N m s/rad] kd
+
+  std::string policy_path, training_export_path;      // relative paths in the file start at the folder of the file
+  std::vector<int> arm_joint_order, leg_joint_order;  // joint index of each policy entry; names in the file
+  int history_length = 0;                             // earlier frames per agent, besides the current one
+  double action_scale = 0, gait_phase_period_s = 0;
+  std::array<double, 2> vx_range{}, vy_range{}, wz_range{};  // velocity command [m/s], [m/s], [rad/s]
 };
 
-// Compares the configuration with the export of the training environment that belongs to the policy
-// (policy.training_spec): policy file hash, gains, default pose, limits, joint order, scales, rates. One text per
-// difference; empty = policy and robot parameters belong together. Hardware mode starts only if it is empty.
-std::vector<std::string> differences_from_training(const Config& config);
+inline void require(bool ok, const std::string& what) {
+  if (!ok) throw std::runtime_error("config: " + what);
+}
+
+template <class T>
+T load_setting(const YAML::Node& file, const std::string& key) {
+  try {
+    return file[key].as<T>();
+  } catch (const YAML::Exception&) {
+    throw std::runtime_error("config: " + key + " is missing or has the wrong type");
+  }
+}
+
+// `size` finite numbers.
+template <class T, std::size_t size>
+void load_array(std::array<T, size>& values, const YAML::Node& file, const std::string& key) {
+  const auto list = load_setting<std::vector<T>>(file, key);
+  require(list.size() == size, key + " must have " + std::to_string(size) + " entries");
+  require(std::all_of(list.begin(), list.end(), [](T v) { return std::isfinite(v); }), key + " is not finite");
+  std::copy(list.begin(), list.end(), values.begin());
+}
+
+// Throws std::runtime_error that names the key. Whether the values belong to the policy is checked in policy.hpp.
+inline Config load_config(const std::string& path) {
+  YAML::Node file;
+  try {
+    file = YAML::LoadFile(path);
+  } catch (const YAML::Exception& error) {
+    throw std::runtime_error("config: cannot read " + path + ": " + error.what());
+  }
+  Config config;
+  config.control_frequency_hz = load_setting<double>(file, "control_frequency_hz");
+  require(config.control_frequency_hz == 100, "control_frequency_hz must be 100, the rate of the policy");
+
+  load_array(config.default_joint_pos, file, "default_joint_pos");
+  load_array(config.joint_stiffness, file, "joint_stiffness");
+  load_array(config.joint_damping, file, "joint_damping");
+  for (int i = 0; i < kJoints; ++i) {
+    require(config.joint_stiffness[i] > 0 && config.joint_damping[i] > 0, "joint_stiffness and joint_damping must be > 0");
+  }
+
+  const auto folder = std::filesystem::path(path).parent_path();
+  config.policy_path = (folder / load_setting<std::string>(file, "policy_path")).string();
+  config.training_export_path = (folder / load_setting<std::string>(file, "training_export_path")).string();
+
+  std::array<bool, kJoints> used{};
+  const auto load_order = [&](const std::string& key, std::size_t size) {
+    std::vector<int> order;
+    for (const auto& name : load_setting<std::vector<std::string>>(file, key)) {
+      const auto joint = std::find(kJointNames.begin(), kJointNames.end(), name) - kJointNames.begin();
+      require(joint < kJoints, key + ": unknown joint " + name);
+      require(!used[joint], key + ": joint listed twice: " + name);
+      used[joint] = true;
+      order.push_back(static_cast<int>(joint));
+    }
+    require(order.size() == size, key + " must have " + std::to_string(size) + " joints");
+    return order;
+  };
+  config.arm_joint_order = load_order("arm_joint_order", 11);
+  config.leg_joint_order = load_order("leg_joint_order", 12);
+
+  config.history_length = load_setting<int>(file, "history_length");
+  require(config.history_length > 0, "history_length must be > 0");
+  config.action_scale = load_setting<double>(file, "action_scale");
+  require(std::isfinite(config.action_scale) && config.action_scale > 0, "action_scale must be > 0");
+  config.gait_phase_period_s = load_setting<double>(file, "gait_phase_period_s");
+  require(std::isfinite(config.gait_phase_period_s) && config.gait_phase_period_s > 0, "gait_phase_period_s must be > 0");
+  load_array(config.vx_range, file, "vx_range");
+  load_array(config.vy_range, file, "vy_range");
+  load_array(config.wz_range, file, "wz_range");
+  for (const auto& range : {config.vx_range, config.vy_range, config.wz_range}) {
+    require(range[0] <= range[1], "a velocity range is reversed");
+  }
+  return config;
+}
 
 }  // namespace g1

@@ -1,5 +1,7 @@
 #include "policy.hpp"
 
+#include <yaml-cpp/yaml.h>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -9,22 +11,31 @@
 #include "sha256.hpp"
 
 namespace g1 {
+namespace {
+
+constexpr const char* kInputName = "observations";
+constexpr const char* kOutputName = "actions";
+constexpr double kHipPitchEffort = 139;  // [N m] machine type 10; type 4 has the weaker hip pitch gear with 88
+
+// Both agents: current frame and history, each with 11 common entries and q, dq, previous action of every joint.
+int observation_size(const Config& config) { return (1 + config.history_length) * (2 * 11 + 3 * kJoints); }
+
+}  // namespace
 
 // ---------------------------------------------------------------------------------------------- ObservationBuilder
 
 ObservationBuilder::ObservationBuilder(const Config& config)
-    : history_frames_(static_cast<std::size_t>(config.policy.history)) {
-  agents_[0].joints = config.policy.arm_joints;
-  agents_[1].joints = config.policy.leg_joints;
+    : q_default_(config.default_joint_pos), history_frames_(static_cast<std::size_t>(config.history_length)) {
+  agents_[0].joints = config.arm_joint_order;
+  agents_[1].joints = config.leg_joint_order;
   agents_[1].first_action = agents_[0].joints.size();
-  for (int i = 0; i < kJoints; ++i) q_default_[i] = static_cast<float>(config.joints[i].q_default);
 
-  const double steps = config.policy.phase_period_s / config.control.period_s;
+  const double steps = config.gait_phase_period_s * config.control_frequency_hz;
   steps_per_period_ = static_cast<int>(std::lround(steps));
   if (steps_per_period_ < 1 || std::fabs(steps - steps_per_period_) > 1e-6) {
-    throw std::runtime_error("policy.phase_period_s is not a whole number of control cycles");
+    throw std::runtime_error("gait_phase_period_s is not a whole number of control cycles");
   }
-  observation_.reserve(static_cast<std::size_t>(config.policy.obs_size()));
+  observation_.reserve(static_cast<std::size_t>(observation_size(config)));
   reset();
 }
 
@@ -65,6 +76,55 @@ const std::vector<float>& ObservationBuilder::step(const RobotState& state, cons
   return observation_;
 }
 
+// ---------------------------------------------------------------------------------------- comparison with the training
+
+std::vector<std::string> differences_from_training(const Config& config) {
+  std::vector<std::string> found;
+  const auto compare = [&](const std::string& name, const auto& ours, const auto& training) {
+    if (!(ours == training)) found.push_back(name);
+  };
+  const auto names = [](const std::vector<int>& joints) {
+    std::vector<std::string> list;
+    for (int joint : joints) list.push_back(kJointNames[joint]);
+    return list;
+  };
+  const auto list = [](const YAML::Node& node) { return node.as<std::vector<std::string>>(); };
+  const auto range = [](const YAML::Node& node) {
+    return std::array<double, 2>{node[0].as<double>(), node[1].as<double>()};
+  };
+  try {
+    const YAML::Node training = YAML::LoadFile(config.training_export_path);  // JSON is valid YAML
+    compare("control_frequency_hz", 1 / config.control_frequency_hz, training["timing"]["step_dt"].as<double>());
+    compare("arm_joint_order", names(config.arm_joint_order), list(training["joints"]["arm_names"]));
+    compare("leg_joint_order", names(config.leg_joint_order), list(training["joints"]["leg_names"]));
+
+    const YAML::Node actuator = training["actuator"];  // arrays in the joint order of the training environment
+    const auto order = list(training["joints"]["articulation_names"]);
+    for (int i = 0; i < kJoints; ++i) {
+      const std::string joint = kJointNames[i];
+      const auto k = static_cast<std::size_t>(std::find(order.begin(), order.end(), joint) - order.begin());
+      compare("default_joint_pos of " + joint, config.default_joint_pos[i], actuator["default_joint_pos"][k].as<float>());
+      compare("joint_stiffness of " + joint, config.joint_stiffness[i], actuator["stiffness"][k].as<float>());
+      compare("joint_damping of " + joint, config.joint_damping[i], actuator["damping"][k].as<float>());
+      if (joint == "left_hip_pitch_joint" || joint == "right_hip_pitch_joint") {
+        compare("machine type (effort limit of " + joint + ")", kHipPitchEffort, actuator["effort_limit"][k].as<double>());
+      }
+    }
+
+    const YAML::Node policy = training["policy_cfg"];
+    compare("history_length", config.history_length, policy["history_length"].as<int>());
+    compare("action_scale, arm", config.action_scale, policy["action_scale_factor"]["arm"].as<double>());
+    compare("action_scale, leg", config.action_scale, policy["action_scale_factor"]["leg"].as<double>());
+    compare("gait_phase_period_s", config.gait_phase_period_s, 2 * policy["time_period"].as<double>());
+    compare("vx_range", config.vx_range, range(policy["command_ranges"]["lin_vel_x"]));
+    compare("vy_range", config.vy_range, range(policy["command_ranges"]["lin_vel_y"]));
+    compare("wz_range", config.wz_range, range(policy["command_ranges"]["ang_vel_z"]));
+  } catch (const YAML::Exception& error) {
+    found.push_back("training export " + config.training_export_path + " cannot be used: " + error.what());
+  }
+  return found;
+}
+
 // ------------------------------------------------------------------------------------------------------ OnnxRunner
 
 namespace {
@@ -81,15 +141,19 @@ void check_tensor(const Ort::TypeInfo& info, std::int64_t size, const std::strin
 }
 }  // namespace
 
-OnnxRunner::OnnxRunner(const PolicyConfig& config)
-    : input_(config.input), output_(config.output), observation_size_(config.obs_size()) {
+OnnxRunner::OnnxRunner(const Config& config) : observation_size_(observation_size(config)) {
   // The hash is taken from the same bytes that are loaded, so the file cannot change in between.
-  std::ifstream file(config.onnx, std::ios::binary);
-  if (!file) throw std::runtime_error("onnx: cannot read " + config.onnx);
+  std::ifstream file(config.policy_path, std::ios::binary);
+  if (!file) throw std::runtime_error("onnx: cannot read " + config.policy_path);
   const std::string bytes(std::istreambuf_iterator<char>(file), {});
-  const std::string hash = sha256(bytes);
-  if (hash != config.sha256) {
-    throw std::runtime_error("onnx: sha256 of " + config.onnx + " is " + hash + ", configured is " + config.sha256);
+  file_hash_ = sha256(bytes);
+  std::string trained = "unknown";
+  try {
+    trained = YAML::LoadFile(config.training_export_path)["onnx"]["sha256"].as<std::string>();
+  } catch (const YAML::Exception&) {  // no usable export: refused below
+  }
+  if (file_hash_ != trained) {
+    throw std::runtime_error("onnx: sha256 of " + config.policy_path + " is " + file_hash_ + ", in the training export " + trained);
   }
 
   Ort::SessionOptions options;
@@ -102,8 +166,8 @@ OnnxRunner::OnnxRunner(const PolicyConfig& config)
     throw std::runtime_error("onnx: expected one input and one output");
   }
   Ort::AllocatorWithDefaultOptions allocator;
-  if (session_.GetInputNameAllocated(0, allocator).get() != input_) throw std::runtime_error("onnx: input name");
-  if (session_.GetOutputNameAllocated(0, allocator).get() != output_) throw std::runtime_error("onnx: output name");
+  if (session_.GetInputNameAllocated(0, allocator).get() != std::string(kInputName)) throw std::runtime_error("onnx: input name");
+  if (session_.GetOutputNameAllocated(0, allocator).get() != std::string(kOutputName)) throw std::runtime_error("onnx: output name");
   check_tensor(session_.GetInputTypeInfo(0), observation_size_, "input");
   check_tensor(session_.GetOutputTypeInfo(0), kJoints, "output");
   // The first run is slow: it must not happen in the control loop.
@@ -123,9 +187,7 @@ Action OnnxRunner::run(const std::vector<float>& observation) {
   const Ort::Value input = Ort::Value::CreateTensor<float>(memory_, const_cast<float*>(observation.data()),
                                                            observation.size(), input_shape.data(), 2);
   Ort::Value output = Ort::Value::CreateTensor<float>(memory_, action.data(), action.size(), output_shape.data(), 2);
-  const char* input_name = input_.c_str();
-  const char* output_name = output_.c_str();
-  session_.Run(Ort::RunOptions{nullptr}, &input_name, &input, 1, &output_name, &output, 1);
+  session_.Run(Ort::RunOptions{nullptr}, &kInputName, &input, 1, &kOutputName, &output, 1);
   return action;
 }
 
@@ -133,11 +195,11 @@ Action OnnxRunner::run(const std::vector<float>& observation) {
 
 JointArray action_to_target(const Config& config, const Action& action) {
   JointArray q_target{};
-  const auto scale = static_cast<float>(config.policy.action_scale);
+  const auto scale = static_cast<float>(config.action_scale);
   std::size_t entry = 0;
-  for (const auto* joints : {&config.policy.arm_joints, &config.policy.leg_joints}) {
+  for (const auto* joints : {&config.arm_joint_order, &config.leg_joint_order}) {
     for (int joint : *joints) {
-      q_target[joint] = static_cast<float>(config.joints[joint].q_default) + scale * action[entry++];
+      q_target[joint] = config.default_joint_pos[joint] + scale * action[entry++];
     }
   }
   return q_target;

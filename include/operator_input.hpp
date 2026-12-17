@@ -22,7 +22,7 @@ struct Requests {
 class OperatorInput {
  public:
   // `velocity` is the start command "vx,vy,wz"; throws if it is malformed or outside the range of the training.
-  OperatorInput(const PolicyConfig& policy, const std::string& velocity);
+  OperatorInput(const Config& config, const std::string& velocity);
   ~OperatorInput() { stop_keyboard(); }
 
   // Reads keys from stdin in its own thread. A terminal is switched to single keys without echo, and back by

@@ -1,120 +1,72 @@
-# Unitree G1 Edu+ 23-DoF, machine type 10: onboard controller.
+# Unitree G1 23-DoF (machine type 10): configuration of the onboard controller.
 #
-# Gains, default pose, limits, joint order and scales are those of the training of the policy below, unrounded
-# (float32 values). Do not tune them: the controller compares them with policy.training_spec at start, and
-# hardware mode refuses to run on any difference. A new policy needs its own export, see docs/policy.md.
+# These are the values of the training of the policy below. Do not tune them: hardware mode refuses to start if they
+# differ from training_export_path. How to use another policy: docs/policy.md.
+# Machine type and motor slots are in the code (io.hpp, types.hpp), safety limits in fsm.cpp.
 
-robot:
-  name: g1_23dof
-  mode_machine: 10     # machine type in LowState and LowCmd; a robot that reports another type is refused
-  mode_pr: 0           # 0 = ankles in pitch / roll coordinates (1 = motor A / B, not used)
-  hardware_domain: 0   # DDS domain of the robot. Simulation is fixed to domain 1 on lo, in the code
+control_frequency_hz: 100     # one policy step per control cycle
 
-# The timeouts and all values of `fsm` are reviewed safety values: the controller refuses others.
-control:
-  frequency_hz: 100               # one cycle = read state, one policy step, send command
-  state_timeout_s: 0.02           # no valid LowState for longer: damping
-  command_timeout_s: 0.03         # an RL command is not sent if the state it was computed from is older
-  first_command_timeout_s: 0.02   # the first RL command must be sent this soon after RL entry
+# ---------------------------------------------------------------------------------------------------------- Joints
+# Order of the three arrays = kJointNames in include/types.hpp:
+#   leg: hip pitch, hip roll, hip yaw, knee, ankle pitch, ankle roll
+#   arm: shoulder pitch, shoulder roll, shoulder yaw, elbow, wrist roll
 
-# One line per joint, in the order of the SDK motor slots. q_default [rad], kp [N m/rad], kd [N m s/rad].
-# The limits (effort [N m], velocity [rad/s], position [rad]) are training values for information and for the check
-# against the training. Nothing in this program limits torque or clamps a target; they are not hardware safety limits.
-# Slots 13, 14, 20, 21, 27, 28 have no motor on this robot and are sent as zeros.
-joints:
-  # left leg
-  - {name: left_hip_pitch_joint,       slot: 0,  q_default: -0.08730000257492065, kp: 99.09842681884766,  kd: 6.308801651000977,
-     effort_limit: 139.0, velocity_limit: 20.0, position_limit: [-2.5306997299194336, 2.8797998428344727]}
-  - {name: left_hip_roll_joint,        slot: 1,  q_default: 0.0,                  kp: 99.09842681884766,  kd: 6.308801651000977,
-     effort_limit: 139.0, velocity_limit: 20.0, position_limit: [-0.5235999226570129, 2.967099666595459]}
-  - {name: left_hip_yaw_joint,         slot: 2,  q_default: 0.0,                  kp: 40.179237365722656, kd: 2.557889699935913,
-     effort_limit: 88.0, velocity_limit: 32.0, position_limit: [-2.7576000690460205, 2.7576000690460205]}
-  - {name: left_knee_joint,            slot: 3,  q_default: 0.3490999937057495,   kp: 99.09842681884766,  kd: 6.308801651000977,
-     effort_limit: 139.0, velocity_limit: 20.0, position_limit: [-0.08726699650287628, 2.8797998428344727]}
-  - {name: left_ankle_pitch_joint,     slot: 4,  q_default: -0.26179999113082886, kp: 28.501245498657227, kd: 1.8144457340240479,
-     effort_limit: 35.0, velocity_limit: 30.0, position_limit: [-0.8726699352264404, 0.5235999226570129]}
-  - {name: left_ankle_roll_joint,      slot: 5,  q_default: 0.0,                  kp: 28.501245498657227, kd: 1.8144457340240479,
-     effort_limit: 35.0, velocity_limit: 30.0, position_limit: [-0.26179996132850647, 0.26179996132850647]}
-  # right leg
-  - {name: right_hip_pitch_joint,      slot: 6,  q_default: -0.08730000257492065, kp: 99.09842681884766,  kd: 6.308801651000977,
-     effort_limit: 139.0, velocity_limit: 20.0, position_limit: [-2.5306997299194336, 2.8797998428344727]}
-  - {name: right_hip_roll_joint,       slot: 7,  q_default: 0.0,                  kp: 99.09842681884766,  kd: 6.308801651000977,
-     effort_limit: 139.0, velocity_limit: 20.0, position_limit: [-2.967099666595459, 0.5235999226570129]}
-  - {name: right_hip_yaw_joint,        slot: 8,  q_default: 0.0,                  kp: 40.179237365722656, kd: 2.557889699935913,
-     effort_limit: 88.0, velocity_limit: 32.0, position_limit: [-2.7576000690460205, 2.7576000690460205]}
-  - {name: right_knee_joint,           slot: 9,  q_default: 0.3490999937057495,   kp: 99.09842681884766,  kd: 6.308801651000977,
-     effort_limit: 139.0, velocity_limit: 20.0, position_limit: [-0.08726699650287628, 2.8797998428344727]}
-  - {name: right_ankle_pitch_joint,    slot: 10, q_default: -0.26179999113082886, kp: 28.501245498657227, kd: 1.8144457340240479,
-     effort_limit: 35.0, velocity_limit: 30.0, position_limit: [-0.8726699352264404, 0.5235999226570129]}
-  - {name: right_ankle_roll_joint,     slot: 11, q_default: 0.0,                  kp: 28.501245498657227, kd: 1.8144457340240479,
-     effort_limit: 35.0, velocity_limit: 30.0, position_limit: [-0.26179996132850647, 0.26179996132850647]}
-  # waist
-  - {name: waist_yaw_joint,            slot: 12, q_default: 0.0,                  kp: 40.179237365722656, kd: 2.557889699935913,
-     effort_limit: 88.0, velocity_limit: 32.0, position_limit: [-2.618000030517578, 2.618000030517578]}
-  # left arm
-  - {name: left_shoulder_pitch_joint,  slot: 15, q_default: 0.0,                  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-3.0891997814178467, 2.6703999042510986]}
-  - {name: left_shoulder_roll_joint,   slot: 16, q_default: 0.21819999814033508,  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-1.5881999731063843, 2.251499652862549]}
-  - {name: left_shoulder_yaw_joint,    slot: 17, q_default: 0.0,                  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-2.618000030517578, 2.618000030517578]}
-  - {name: left_elbow_joint,           slot: 18, q_default: 1.309000015258789,    kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-1.0471998453140259, 2.0943996906280518]}
-  - {name: left_wrist_roll_joint,      slot: 19, q_default: 0.0,                  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-1.972221851348877, 1.972221851348877]}
-  # right arm
-  - {name: right_shoulder_pitch_joint, slot: 22, q_default: 0.0,                  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-3.0891997814178467, 2.6703999042510986]}
-  - {name: right_shoulder_roll_joint,  slot: 23, q_default: -0.21819999814033508, kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-2.251499652862549, 1.5881999731063843]}
-  - {name: right_shoulder_yaw_joint,   slot: 24, q_default: 0.0,                  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-2.618000030517578, 2.618000030517578]}
-  - {name: right_elbow_joint,          slot: 25, q_default: 1.309000015258789,    kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-1.0471998453140259, 2.0943996906280518]}
-  - {name: right_wrist_roll_joint,     slot: 26, q_default: 0.0,                  kp: 14.250622749328613, kd: 0.9072228670120239,
-     effort_limit: 25.0, velocity_limit: 37.0, position_limit: [-1.972221851348877, 1.972221851348877]}
+default_joint_pos: [          # [rad]
+  -0.0873, 0.0, 0.0, 0.3491, -0.2618, 0.0,                            # left leg
+  -0.0873, 0.0, 0.0, 0.3491, -0.2618, 0.0,                            # right leg
+  0.0,                                                                # waist yaw
+  0.0, 0.2182, 0.0, 1.309, 0.0,                                       # left arm
+  0.0, -0.2182, 0.0, 1.309, 0.0]                                      # right arm
 
-policy:
-  onnx: ../checkpoint/agent_92000_mode10.onnx   # not in the repository; relative to this file
-  sha256: 753b334b4b7640c3f8900e15a70d65bd9e369bbdddbccec369fd7b128e910067
-  training_spec: training/agent_92000_mode10.json   # export of the training environment of exactly this policy
-  input: observations
-  output: actions
-  observation_size: {arm: 264, leg: 282}   # (1 + history) * (11 + 3 * joints)
-  # Order of the joints in observation and action: arm agent first, then leg agent. Left and right alternate.
-  joint_order:
-    arm:
-      - waist_yaw_joint
-      - left_shoulder_pitch_joint
-      - right_shoulder_pitch_joint
-      - left_shoulder_roll_joint
-      - right_shoulder_roll_joint
-      - left_shoulder_yaw_joint
-      - right_shoulder_yaw_joint
-      - left_elbow_joint
-      - right_elbow_joint
-      - left_wrist_roll_joint
-      - right_wrist_roll_joint
-    leg:
-      - left_hip_pitch_joint
-      - right_hip_pitch_joint
-      - left_hip_roll_joint
-      - right_hip_roll_joint
-      - left_hip_yaw_joint
-      - right_hip_yaw_joint
-      - left_knee_joint
-      - right_knee_joint
-      - left_ankle_pitch_joint
-      - right_ankle_pitch_joint
-      - left_ankle_roll_joint
-      - right_ankle_roll_joint
-  history: 5              # earlier frames; zeros at RL entry
-  action_scale: 0.5       # q_target = q_default + action_scale * action
-  phase_period_s: 1.0     # gait phase
-  command_range: {vx: [0.0, 1.5], vy: [0.0, 0.0], wz: [-1.0, 1.0]}   # m/s, m/s, rad/s
+joint_stiffness: [            # kp [N m/rad]
+  99.09843, 99.09843, 40.179237, 99.09843, 28.501245, 28.501245,      # left leg
+  99.09843, 99.09843, 40.179237, 99.09843, 28.501245, 28.501245,      # right leg
+  40.179237,                                                          # waist yaw
+  14.250623, 14.250623, 14.250623, 14.250623, 14.250623,              # left arm
+  14.250623, 14.250623, 14.250623, 14.250623, 14.250623]              # right arm
 
-fsm:
-  passive_kd: 3.0             # damping in Passive
-  fixstand_duration_s: 3.0    # time to reach the default pose; RL is possible afterwards
-  max_tilt_rad: 1.0           # FixStand and RL: more than this from upright: damping
-  exit_damping_s: 2.0         # damping before the program ends
+joint_damping: [              # kd [N m s/rad]
+  6.3088017, 6.3088017, 2.5578897, 6.3088017, 1.8144457, 1.8144457,   # left leg
+  6.3088017, 6.3088017, 2.5578897, 6.3088017, 1.8144457, 1.8144457,   # right leg
+  2.5578897,                                                          # waist yaw
+  0.90722287, 0.90722287, 0.90722287, 0.90722287, 0.90722287,         # left arm
+  0.90722287, 0.90722287, 0.90722287, 0.90722287, 0.90722287]         # right arm
+
+# ---------------------------------------------------------------------------------------------------------- Policy
+# Paths are relative to this file. The export holds the training values and the SHA-256 of exactly this policy file.
+policy_path: ../checkpoint/agent_92000_mode10.onnx     # not in the repository
+training_export_path: training/agent_92000_mode10.json
+
+history_length: 5             # earlier frames in the observation; zeros at RL entry
+action_scale: 0.5             # target = default_joint_pos + action_scale * action
+gait_phase_period_s: 1.0
+vx_range: [0.0, 1.5]          # velocity command: forward [m/s]
+vy_range: [0.0, 0.0]          # left [m/s]
+wz_range: [-1.0, 1.0]         # turn rate [rad/s]
+
+# Order of the joints in observation and action: arm agent, then leg agent. Left and right alternate.
+arm_joint_order:
+  - waist_yaw_joint
+  - left_shoulder_pitch_joint
+  - right_shoulder_pitch_joint
+  - left_shoulder_roll_joint
+  - right_shoulder_roll_joint
+  - left_shoulder_yaw_joint
+  - right_shoulder_yaw_joint
+  - left_elbow_joint
+  - right_elbow_joint
+  - left_wrist_roll_joint
+  - right_wrist_roll_joint
+leg_joint_order:
+  - left_hip_pitch_joint
+  - right_hip_pitch_joint
+  - left_hip_roll_joint
+  - right_hip_roll_joint
+  - left_hip_yaw_joint
+  - right_hip_yaw_joint
+  - left_knee_joint
+  - right_knee_joint
+  - left_ankle_pitch_joint
+  - right_ankle_pitch_joint
+  - left_ankle_roll_joint
+  - right_ankle_roll_joint

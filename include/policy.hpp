@@ -18,7 +18,7 @@
 
 namespace g1 {
 
-// Raw network output in policy order: 11 arm-agent values, then 12 leg-agent values (policy.joint_order).
+// Raw network output in policy order: 11 arm-agent values, then 12 leg-agent values (arm_joint_order, leg_joint_order).
 using Action = std::array<float, kJoints>;
 
 // Observation = [ arm agent | leg agent ] = [ 264 | 282 ].
@@ -56,15 +56,21 @@ class ObservationBuilder {
   std::vector<float> observation_;
 };
 
-// One float32 tensor [1, 546] -> [1, 23]. The constructor throws if the file hash, tensor names, types or sizes are
-// not those of the configuration.
+// Compares the configuration with the export of the training environment that belongs to the policy: gains, default
+// pose, joint order, scales, rates, machine type. One text per difference; empty = they belong together.
+// Hardware mode starts only if it is empty.
+std::vector<std::string> differences_from_training(const Config& config);
+
+// One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor throws if the file does not have the
+// SHA-256 written in the training export, or other tensor names, types or sizes.
 class OnnxRunner {
  public:
-  explicit OnnxRunner(const PolicyConfig& config);
+  explicit OnnxRunner(const Config& config);
   Action run(const std::vector<float>& observation);
+  const std::string& file_hash() const { return file_hash_; }
 
  private:
-  std::string input_, output_;
+  std::string file_hash_;
   std::int64_t observation_size_;
   Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "g1_policy"};
   Ort::Session session_{nullptr};

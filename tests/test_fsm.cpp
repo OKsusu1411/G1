@@ -12,7 +12,7 @@ using namespace g1;
 namespace {
 
 constexpr std::int64_t kMs = 1'000'000;
-const Config config = Config::load(SOURCE_DIR "/config/g1_23dof.yaml");
+const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
 
 // Drives a state machine with healthy inputs, 10 ms per cycle. `change` modifies the inputs of one read.
 struct Bench {
@@ -118,11 +118,11 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::FixStand);
     const std::int64_t start = bench.now;
     for (int i = 0; i < kJoints; ++i) {  // straight line from the measured pose to the default pose, training gains
-      const double q0 = config.joints[i].q_default;
+      const double q0 = config.default_joint_pos[i];
       CHECK_NEAR(bench.fsm.command(start, {}).q[i], 0.4, 1e-6);
       command = bench.fsm.command(start + 1500 * kMs, {});
       CHECK_NEAR(command.q[i], (0.4 + q0) / 2, 1e-6);
-      CHECK(command.kp[i] == static_cast<float>(config.joints[i].kp) && command.kd[i] == static_cast<float>(config.joints[i].kd));
+      CHECK(command.kp[i] == config.joint_stiffness[i] && command.kd[i] == config.joint_damping[i]);
       CHECK(command.dq[i] == 0 && command.tau[i] == 0);
       CHECK_NEAR(bench.fsm.command(start + 9000 * kMs, {}).q[i], q0, 1e-6);
     }
@@ -133,7 +133,7 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::RL && bench.fsm.entered_rl() && bench.fsm.rl_entries() == 1);
     JointArray target{};
     target[5] = 7;  // far outside the joint range: passed on unchanged
-    CHECK(bench.fsm.command(bench.now, target).q[5] == 7 && bench.fsm.command(bench.now, target).kp[5] == static_cast<float>(config.joints[5].kp));
+    CHECK(bench.fsm.command(bench.now, target).q[5] == 7 && bench.fsm.command(bench.now, target).kp[5] == config.joint_stiffness[5]);
     bench.cycle();
     CHECK(bench.fsm.mode() == Mode::RL && !bench.fsm.entered_rl());  // the policy is reset once per entry
 

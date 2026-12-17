@@ -60,9 +60,9 @@ void open_simulation_network() {
   unitree::robot::ChannelFactory::Instance()->Init(1, "lo");
 }
 
-void open_hardware_network(int domain, const std::string& interface) {
+void open_hardware_network(const std::string& interface) {
   unsetenv("CYCLONEDDS_URI");
-  unitree::robot::ChannelFactory::Instance()->Init(domain, interface);
+  unitree::robot::ChannelFactory::Instance()->Init(kHardwareDomain, interface);
 }
 
 void finish_process(int exit_code) {

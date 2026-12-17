@@ -17,7 +17,7 @@ struct JointCommand {
 };
 
 // Damping only (kp = 0): slows the joints down. It does not hold the robot up.
-JointCommand make_passive_command(const Config& config);
+JointCommand make_passive_command();
 
 // Straight line from the pose at entry (progress 0) to the default pose (progress 1), with the training gains.
 // Brings the joints to the start pose of the policy. There is no balance control: the robot must be supported.

@@ -106,7 +106,7 @@ int run(const std::string& network, const std::string& path, int every) {
   if (network == "sim") {
     g1::open_simulation_network();
   } else {
-    g1::open_hardware_network(0, network);
+    g1::open_hardware_network(network);
   }
   // Never destroyed: a callback may still run when the program ends.
   auto& torso = *new unitree::robot::ChannelSubscriber<g1::ImuMsg>(g1::kTorsoImuTopic);

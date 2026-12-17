@@ -22,7 +22,7 @@ g1::OperatorInput* operator_input = nullptr;  // for the signal handler; set bef
 
 // Exit codes: 0 finished as requested, 1 error, 2 wrong command line, 3 authority over the motors lost.
 int run(const g1::Options& options) {
-  const g1::Config config = g1::Config::load(options.config);
+  const g1::Config config = g1::load_config(options.config);
   const auto differences = g1::differences_from_training(config);
   for (const auto& difference : differences) {
     std::printf("g1_ctrl: configuration differs from the training of the policy: %s\n", difference.c_str());
@@ -31,8 +31,8 @@ int run(const g1::Options& options) {
     std::printf("g1_ctrl: hardware mode refused\n");
     return 1;
   }
-  g1::OnnxRunner onnx(config.policy);  // refuses a file with another hash, name or size
-  auto& input = *new g1::OperatorInput(config.policy, options.velocity);
+  g1::OnnxRunner onnx(config);  // refuses a file that is not the one of the training export
+  auto& input = *new g1::OperatorInput(config, options.velocity);
 
   g1::ControllerOptions controller_options;
   controller_options.hardware = options.hardware;
@@ -43,18 +43,18 @@ int run(const g1::Options& options) {
       config, controller_options, [&onnx](const std::vector<float>& observation) { return onnx.run(observation); },
       input);
 
-  std::printf("g1_ctrl: policy %s\n", config.policy.sha256.c_str());
+  std::printf("g1_ctrl: policy %s\n", onnx.file_hash().c_str());
   if (options.hardware) {
     std::printf("g1_ctrl: THIS CONTROLS THE ROBOT on interface %s, DDS domain %d.\n"
                 "The robot must be supported, and a stop that does not depend on this program must be in reach.\n"
                 "Type HARDWARE to go on: ",
-                options.network.c_str(), config.hardware_domain);
+                options.network.c_str(), g1::kHardwareDomain);
     std::fflush(stdout);
     if (!g1::operator_confirms_hardware(std::cin, isatty(STDIN_FILENO) != 0)) {
       std::printf("\ng1_ctrl: not confirmed at a terminal, nothing was started\n");
       return 1;
     }
-    g1::open_hardware_network(config.hardware_domain, options.network);
+    g1::open_hardware_network(options.network);
   } else {
     g1::open_simulation_network();
   }

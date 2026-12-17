@@ -5,20 +5,20 @@
 namespace g1 {
 namespace {
 
+constexpr float kPassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
+
 JointCommand with_training_gains(const Config& config) {
   JointCommand command;
-  for (int i = 0; i < kJoints; ++i) {
-    command.kp[i] = static_cast<float>(config.joints[i].kp);
-    command.kd[i] = static_cast<float>(config.joints[i].kd);
-  }
+  command.kp = config.joint_stiffness;
+  command.kd = config.joint_damping;
   return command;
 }
 
 }  // namespace
 
-JointCommand make_passive_command(const Config& config) {
+JointCommand make_passive_command() {
   JointCommand command;
-  command.kd.fill(static_cast<float>(config.fsm.passive_kd));
+  command.kd.fill(kPassiveKd);
   return command;
 }
 
@@ -26,7 +26,7 @@ JointCommand make_fixstand_command(const Config& config, const JointArray& start
   JointCommand command = with_training_gains(config);
   const double p = std::clamp(progress, 0.0, 1.0);
   for (int i = 0; i < kJoints; ++i) {
-    command.q[i] = static_cast<float>((1 - p) * start_q[i] + p * config.joints[i].q_default);
+    command.q[i] = static_cast<float>((1 - p) * start_q[i] + p * config.default_joint_pos[i]);
   }
   return command;
 }

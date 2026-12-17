@@ -28,7 +28,7 @@ int main() {
   CHECK(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
 
-  const Config config = Config::load(SOURCE_DIR "/config/g1_23dof.yaml");
+  const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
 
   // ---- History: a changing command must show up in the right frame; frames before the episode are zero
   ObservationBuilder builder(config);
@@ -55,8 +55,8 @@ int main() {
     Action action{};
     action[entry] = 20;
     const JointArray target = make_policy_command(config, action_to_target(config, action)).q;
-    const int joint = entry < 11 ? config.policy.arm_joints[entry] : config.policy.leg_joints[entry - 11];
-    for (int i = 0; i < kJoints; ++i) CHECK_NEAR(target[i], config.joints[i].q_default + (i == joint ? 10 : 0), 1e-6);
+    const int joint = entry < 11 ? config.arm_joint_order[entry] : config.leg_joint_order[entry - 11];
+    for (int i = 0; i < kJoints; ++i) CHECK_NEAR(target[i], config.default_joint_pos[i] + (i == joint ? 10 : 0), 1e-6);
   }
 
   // ---- Failures of the inference reach the caller
@@ -69,27 +69,34 @@ int main() {
   });
   CHECK_REFUSED(not_finite.step(upright, {}), "non-finite action");
   Config odd = config;
-  odd.policy.phase_period_s = 1.005;
+  odd.gait_phase_period_s = 1.005;
   CHECK_REFUSED(ObservationBuilder(odd), "whole number");
 
   // ---- The policy file
-  need_file(config.policy.onnx);
+  need_file(config.policy_path);
   odd = config;
-  odd.policy.sha256[0] = odd.policy.sha256[0] == '0' ? '1' : '0';
-  CHECK_REFUSED(OnnxRunner(odd.policy), "sha256");
+  odd.policy_path = "/nonexistent.onnx";
+  CHECK_REFUSED(OnnxRunner(odd), "cannot read");
   odd = config;
-  odd.policy.onnx = "/nonexistent.onnx";
-  CHECK_REFUSED(OnnxRunner(odd.policy), "cannot read");
+  odd.training_export_path = "/nonexistent.json";
+  CHECK_REFUSED(OnnxRunner(odd), "in the training export unknown");
   odd = config;
-  odd.policy.obs_leg += 1;
-  CHECK_REFUSED(OnnxRunner(odd.policy), "shape of input");
-  odd = config;
-  odd.policy.input = "obs";
-  CHECK_REFUSED(OnnxRunner(odd.policy), "input name");
-  odd = config;
-  odd.policy.output = "action";
-  CHECK_REFUSED(OnnxRunner(odd.policy), "output name");
-  OnnxRunner onnx(config.policy);
+  odd.history_length = 4;
+  CHECK_REFUSED(OnnxRunner(odd), "shape of input");
+  // The same network with another tensor name: refused because of its hash, and with a matching export because of the name.
+  const std::string network = read_file(config.policy_path);
+  const std::string trained = read_file(config.training_export_path);
+  for (const std::string name : {"observations", "actions"}) {
+    const std::string renamed = replaced(network, name, std::string(name.size(), 'x'));
+    odd = config;
+    odd.policy_path = write_file("g1_test_policy.onnx", renamed);
+    CHECK_REFUSED(OnnxRunner(odd), "sha256");
+    odd.training_export_path = write_file("g1_test_policy.json", replaced(trained, sha256(network), sha256(renamed)));
+    CHECK_REFUSED(OnnxRunner(odd), name == "actions" ? "output name" : "input name");
+    std::filesystem::remove(odd.policy_path);
+    std::filesystem::remove(odd.training_export_path);
+  }
+  OnnxRunner onnx(config);
   CHECK_REFUSED(onnx.run(std::vector<float>(545)), "size mismatch");
 
   // ---- Recorded steps
@@ -97,7 +104,7 @@ int main() {
   need_file(sample_file);
   const auto samples = TrainingSamples::load(sample_file);
   CHECK(samples.rows == 300);
-  for (int i = 0; i < kJoints; ++i) CHECK(samples.joints[i] == config.joints[i].name);
+  for (int i = 0; i < kJoints; ++i) CHECK(samples.joints[i] == kJointNames[i]);
   const auto state = [&](int k) {
     RobotState s;
     std::copy_n(samples["quat_wxyz"].row(k), 4, s.quaternion.begin());

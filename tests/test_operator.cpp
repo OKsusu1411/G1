@@ -35,15 +35,15 @@ int main() {
   CHECK(!confirms("HARDWARE \n", true));
   CHECK(!confirms("yes\n", true));
 
-  const Config config = Config::load(SOURCE_DIR "/config/g1_23dof.yaml");
+  const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
   for (const char* wrong : {"", "1", "1,0", "1,0,0,0", "a,0,0", "1x,0,0", "nan,0,0", "1,,0"}) {
-    CHECK_REFUSED(OperatorInput(config.policy, wrong), "three numbers");
+    CHECK_REFUSED(OperatorInput(config, wrong), "three numbers");
   }
   for (const char* outside : {"1.6,0,0", "-0.1,0,0", "0,0.1,0", "0,0,1.1"}) {
-    CHECK_REFUSED(OperatorInput(config.policy, outside), "outside the training range");
+    CHECK_REFUSED(OperatorInput(config, outside), "outside the training range");
   }
 
-  OperatorInput input(config.policy, "1.45,0,-0.95");
+  OperatorInput input(config, "1.45,0,-0.95");
   CHECK(!input.handle_key('x') && input.take_message().empty());
   input.handle_key('w');
   input.handle_key('l');

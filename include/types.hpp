@@ -1,4 +1,4 @@
-// Data shared by all modules. Everything here is in joint space: 23 joints in the order of the configuration file.
+// Data shared by all modules. Everything here is in joint space: 23 joints in the order of kJointNames.
 // SDK motor slots exist only in io.cpp and command_publisher.cpp.
 #pragma once
 
@@ -22,6 +22,19 @@ inline constexpr std::array<int, kJoints> kJointSlots = {
     12,                      // waist yaw
     15, 16, 17, 18, 19,      // left shoulder pitch, roll, yaw, elbow, wrist roll
     22, 23, 24, 25, 26,      // right arm, same order
+};
+
+// Names of the joints in the same order. The arrays of the configuration file have this order too.
+inline constexpr std::array<const char*, kJoints> kJointNames = {
+    "left_hip_pitch_joint",  "left_hip_roll_joint",  "left_hip_yaw_joint",
+    "left_knee_joint",       "left_ankle_pitch_joint",  "left_ankle_roll_joint",
+    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
+    "right_knee_joint",      "right_ankle_pitch_joint", "right_ankle_roll_joint",
+    "waist_yaw_joint",
+    "left_shoulder_pitch_joint",  "left_shoulder_roll_joint",  "left_shoulder_yaw_joint",
+    "left_elbow_joint",           "left_wrist_roll_joint",
+    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint",
+    "right_elbow_joint",          "right_wrist_roll_joint",
 };
 
 using JointArray = std::array<float, kJoints>;

@@ -57,13 +57,13 @@ target_link_libraries(onnxruntime INTERFACE "${ONNXRUNTIME_ROOT}/lib/libonnxrunt
 add_link_options("LINKER:--disable-new-dtags")
 
 # -------------------------------------------------------------------------------------------------------- Programs
-add_library(g1_base STATIC src/config.cpp src/io.cpp src/authority.cpp)  # receives only
+add_library(g1_base STATIC src/io.cpp src/authority.cpp)  # receives only
 target_include_directories(g1_base PUBLIC include)
-target_link_libraries(g1_base PUBLIC unitree_sdk ${YAML_CPP})
+target_link_libraries(g1_base PUBLIC unitree_sdk)
 
 add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/controller_log.cpp src/fsm.cpp
   src/joint_command.cpp src/operator_input.cpp src/options.cpp src/policy.cpp src/sha256.cpp)
-target_link_libraries(g1_control PUBLIC g1_base onnxruntime)
+target_link_libraries(g1_control PUBLIC g1_base onnxruntime ${YAML_CPP})
 
 add_executable(g1_ctrl src/main.cpp)
 target_link_libraries(g1_ctrl PRIVATE g1_control)
@@ -77,9 +77,7 @@ target_link_libraries(g1_diagnostics PRIVATE g1_base)
 foreach(target g1_base g1_control g1_ctrl g1_logger g1_diagnostics)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 endforeach()
-foreach(target g1_ctrl g1_diagnostics)
-  target_compile_definitions(${target} PRIVATE G1_DEFAULT_CONFIG="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")
-endforeach()
+target_compile_definitions(g1_ctrl PRIVATE G1_DEFAULT_CONFIG="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")
 
 # ----------------------------------------------------------------------------------------------------------- Tests
 option(G1_BUILD_TESTS "Build the tests (no test needs or uses a robot)" ON)

@@ -77,11 +77,11 @@ build/g1_diagnostics <인터페이스>
 config/       로봇·정책 설정(g1_23dof.yaml)과 정책의 학습 내보내기(training/)
 include/ src/ 제어기
   types          공통 자료형, 관절과 모터 슬롯의 대응
-  config         설정 읽기와 검사, 학습 값과의 비교
+  config         설정 구조체와 YAML 읽기 (시작할 때 한 번)
   io             DDS 수신, 메시지 검사
   command_publisher  명령 전송, 다른 프로그램의 명령 감지
   joint_command  Passive, FixStand, RL 명령 생성
-  policy         관측, ONNX 추론, 관절 목표
+  policy         학습 값과의 비교, 관측, ONNX 추론, 관절 목표
   fsm            상태기계와 모든 안전 판단
   authority      로봇 자체 제어기의 상태 조회
   controller     100 Hz 제어 루프

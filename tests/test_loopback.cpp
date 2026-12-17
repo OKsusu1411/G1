@@ -42,8 +42,8 @@ struct World {
   unitree::robot::ChannelPublisher<LowStateMsg> state{kLowStateTopic};
   unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
-  Config config = Config::load(SOURCE_DIR "/config/g1_23dof.yaml");
-  OperatorInput input{config.policy, "0,0,0"};
+  Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
+  OperatorInput input{config, "0,0,0"};
   Controller* controller = nullptr;
   std::thread robot, loop;
   std::atomic<bool> loop_ended{false};
@@ -147,9 +147,9 @@ void normal(World& world) {
 
   const LowCmdMsg command = world.last().message;
   CHECK(command.crc() == message_crc(command) && command.mode_machine() == 10);
-  CHECK_NEAR(command.motor_cmd()[Received::kLeftElbow].q(), world.config.joints[16].q_default + 10, 1e-5);
-  CHECK_NEAR(command.motor_cmd()[25].q(), world.config.joints[21].q_default, 1e-6);  // right elbow
-  CHECK(command.motor_cmd()[0].kp() == static_cast<float>(world.config.joints[0].kp));
+  CHECK_NEAR(command.motor_cmd()[Received::kLeftElbow].q(), world.config.default_joint_pos[16] + 10, 1e-5);
+  CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
+  CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
 
   world.input.handle_key(' ');
   world.expect_damping();

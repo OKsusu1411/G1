@@ -15,8 +15,8 @@ namespace {
 constexpr double kVelocityStep = 0.1;  // m/s or rad/s per key
 }
 
-OperatorInput::OperatorInput(const PolicyConfig& policy, const std::string& velocity)
-    : vx_range_(policy.vx), wz_range_(policy.wz) {
+OperatorInput::OperatorInput(const Config& config, const std::string& velocity)
+    : vx_range_(config.vx_range), wz_range_(config.wz_range) {
   std::stringstream fields(velocity);
   std::array<double, 3> value{};
   std::size_t count = 0;
@@ -33,7 +33,7 @@ OperatorInput::OperatorInput(const PolicyConfig& policy, const std::string& velo
   }
   if (count != 3) throw std::runtime_error("velocity command must be three numbers VX,VY,WZ, got '" + velocity + "'");
   const auto inside = [](double v, const std::array<double, 2>& range) { return v >= range[0] && v <= range[1]; };
-  if (!inside(value[0], policy.vx) || !inside(value[1], policy.vy) || !inside(value[2], policy.wz)) {
+  if (!inside(value[0], config.vx_range) || !inside(value[1], config.vy_range) || !inside(value[2], config.wz_range)) {
     throw std::runtime_error("velocity command '" + velocity + "' is outside the training range");
   }
   vx_ = value[0];

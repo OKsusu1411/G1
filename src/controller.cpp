@@ -9,15 +9,6 @@
 #include <vector>
 
 namespace g1 {
-namespace {
-
-std::vector<std::string> joint_names(const Config& config) {
-  std::vector<std::string> names;
-  for (const auto& joint : config.joints) names.push_back(joint.name);
-  return names;
-}
-
-}  // namespace
 
 Controller::Controller(const Config& config, const ControllerOptions& options, Policy::Inference inference,
                        OperatorInput& input)
@@ -26,7 +17,7 @@ Controller::Controller(const Config& config, const ControllerOptions& options, P
       input_(input),
       fsm_(config, options.hardware, options.arm_into_rl),
       policy_(config, std::move(inference)),
-      log_(joint_names(config), options.log_file) {}
+      log_({kJointNames.begin(), kJointNames.end()}, options.log_file) {}
 
 void Controller::start() {
   log_.start();
@@ -37,7 +28,7 @@ void Controller::start() {
 
 void Controller::run() {
   using Clock = std::chrono::steady_clock;
-  const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(config_.control.period_s));
+  const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / config_.control_frequency_hz));
   auto deadline = Clock::now();
   while (!fsm_.finished()) {
     deadline += period;
@@ -114,7 +105,7 @@ void Controller::run_cycle() {
     if (previous_write_ns != 0) {
       const std::int64_t interval = write_ns - previous_write_ns;
       command_interval_.add(interval);
-      jitter_.add(std::llabs(interval - static_cast<std::int64_t>(config_.control.period_s * 1e9)));
+      jitter_.add(std::llabs(interval - static_cast<std::int64_t>(1e9 / config_.control_frequency_hz)));
     }
     record.state_age_ns = write_ns - input.robot.received_ns;
     state_age_.add(record.state_age_ns);

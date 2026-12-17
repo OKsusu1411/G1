@@ -1,11 +1,15 @@
 // Minimal test helper: a failed check is printed and counted; test_result() is the exit code.
 #pragma once
 
+#include <unistd.h>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 inline int g_failures = 0;
@@ -34,6 +38,23 @@ void check_refused(Action&& action, const std::string& reason, const char* file,
     check(std::string(error.what()).find(reason) != std::string::npos, file, line,
           "wrong reason '" + std::string(error.what()) + "', expected '" + reason + "'");
   }
+}
+
+// For tests with changed copies of a file.
+inline std::string read_file(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(file), {}};
+}
+inline std::string write_file(const std::string& name, const std::string& content) {  // returns the path
+  const std::string path = (std::filesystem::temp_directory_path() / (std::to_string(getpid()) + "_" + name)).string();
+  std::ofstream(path, std::ios::binary) << content;
+  return path;
+}
+// Every occurrence of `from`; there must be one.
+inline std::string replaced(std::string text, const std::string& from, const std::string& to) {
+  CHECK(text.find(from) != std::string::npos);
+  for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size()) text.replace(at, from.size(), to);
+  return text;
 }
 
 // The policy and the recorded samples are not in the repository. Without them ctest reports "Skipped", never "Passed".

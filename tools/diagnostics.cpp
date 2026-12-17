@@ -17,7 +17,6 @@
 #include <unitree/idl/hg/LowCmd_.hpp>
 
 #include "authority.hpp"
-#include "config.hpp"
 #include "gamepad.hpp"
 #include "io.hpp"
 
@@ -45,8 +44,7 @@ const char* verdict(bool ok) {
   return ok ? "ok" : "PROBLEM";
 }
 
-void report(const g1::Config& config, const g1::StateSnapshot& robot,
-            const g1::AuthorityStatus& service, bool hardware, double seconds) {
+void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, bool hardware, double seconds) {
   const g1::MessageCounters& counters = robot.counters;
   const std::lock_guard<std::mutex> lock(mutex);
   const double rate = static_cast<double>(received) / seconds;
@@ -62,9 +60,9 @@ void report(const g1::Config& config, const g1::StateSnapshot& robot,
        counters.rejected_total() > 0 ? g1::to_string(robot.last_reject) : "");
   if (robot.received_ns == 0) return;  // nothing valid to look at
 
-  const double gap_ms = static_cast<double>(std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns)) * 1e-6;
-  line(verdict(gap_ms <= config.control.state_timeout_s * 1e3), "freshness", "longest time without a valid message %.1f ms",
-       gap_ms);
+  const std::int64_t gap_ns = std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns);
+  line(verdict(gap_ns <= g1::kStateTimeoutNs), "freshness", "longest time without a valid message %.1f ms",
+       static_cast<double>(gap_ns) * 1e-6);
 
   int enabled = 0, hottest = 0, unused_active = 0;
   for (int slot = 0; slot < g1::kMotorSlots; ++slot) {
@@ -81,11 +79,11 @@ void report(const g1::Config& config, const g1::StateSnapshot& robot,
        g1::kJoints, unused_active);
   for (int i = 0; i < g1::kJoints; ++i) {
     if (robot.state.motor_error[i] != 0) {
-      line(verdict(false), "motor status", "%s: 0x%x", config.joints[i].name.c_str(), robot.state.motor_error[i]);
+      line(verdict(false), "motor status", "%s: 0x%x", g1::kJointNames[i], robot.state.motor_error[i]);
     }
     if (robot.state.winding_temp[i] > robot.state.winding_temp[hottest]) hottest = i;
   }
-  line("info", "temperature", "hottest winding: %s, %d deg C", config.joints[hottest].name.c_str(),
+  line("info", "temperature", "hottest winding: %s, %d deg C", g1::kJointNames[hottest],
        int{robot.state.winding_temp[hottest]});
 
   const auto gravity = g1::projected_gravity(robot.state.quaternion);
@@ -103,7 +101,7 @@ void report(const g1::Config& config, const g1::StateSnapshot& robot,
 
   // Positions, so that a person can compare them with the robot: zero offsets and signs cannot be checked by software.
   for (int i = 0; i < g1::kJoints; ++i) {
-    line("info", "joint", "slot %2d %-27s q %7.3f rad, dq %7.3f rad/s", g1::kJointSlots[i], config.joints[i].name.c_str(),
+    line("info", "joint", "slot %2d %-27s q %7.3f rad, dq %7.3f rad/s", g1::kJointSlots[i], g1::kJointNames[i],
          robot.state.q[i], robot.state.dq[i]);
   }
 
@@ -120,10 +118,9 @@ void report(const g1::Config& config, const g1::StateSnapshot& robot,
 }
 
 int run(const std::string& network, int seconds) {
-  const g1::Config config = g1::Config::load(G1_DEFAULT_CONFIG);
   const bool hardware = network != "sim";
   if (hardware) {
-    g1::open_hardware_network(config.hardware_domain, network);
+    g1::open_hardware_network(network);
   } else {
     g1::open_simulation_network();
   }
@@ -147,7 +144,7 @@ int run(const std::string& network, int seconds) {
   std::printf("g1_diagnostics: listening for %d s\n", seconds);
   std::fflush(stdout);
   std::this_thread::sleep_for(std::chrono::seconds(seconds));
-  report(config, reader.read(), service.latest(), hardware, seconds);
+  report(reader.read(), service.latest(), hardware, seconds);
   std::printf("g1_diagnostics: %d problem(s)\n", problems);
   return problems == 0 ? 0 : 1;
 }

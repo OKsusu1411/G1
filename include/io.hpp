@@ -24,7 +24,11 @@ inline constexpr std::uint8_t kModePr = 0;        // ankles in pitch / roll coor
 
 // DDS networks. Simulation is always domain 1 on the loopback interface; nothing can change that.
 void open_simulation_network();
-void open_hardware_network(int domain, const std::string& interface);
+inline constexpr int kHardwareDomain = 0;  // the robot
+void open_hardware_network(const std::string& interface);
+
+// No valid LowState for longer than this is a fault. Reviewed safety value, like those in fsm.cpp.
+inline constexpr std::int64_t kStateTimeoutNs = 20'000'000;
 
 // Ends the process without running destructors. The SDK has no way to wait for a running callback, so subscribers and
 // everything their callbacks use must live until the process is gone.
