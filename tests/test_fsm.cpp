@@ -215,9 +215,22 @@ int main() {
     Bench bench;
     bench.to_rl();
     bench.cycle();
-    CHECK(bench.fsm.command_expires_ns() == bench.now - 2 * kMs + 30 * kMs);
-    bench.fsm.command_expired(bench.now);
-    CHECK(bench.fsm.mode() == Mode::Passive);
+    // until when the second check (1 ms later, state received 1 ms before the first) is valid
+    const std::int64_t received = bench.now + kMs - 2 * kMs;
+    CHECK(bench.fsm.decision_expires_ns() == received + 20 * kMs);
+    bench.cycle({}, {}, 25 * kMs);  // the target is computed from a state received at now - 2 ms
+    CHECK(bench.fsm.mode() == Mode::RL && bench.fsm.decision_expires_ns() == bench.now - 2 * kMs + 30 * kMs);
+    bench.cycle({}, [](auto& i) { i.requests.stop = true; });
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.decision_expires_ns() == kNeverExpires);
+  }
+  {
+    Bench bench(true);
+    bench.to_rl();
+    const auto old_answer = [](auto& i) { i.authority.checked_ns = i.now_ns - 995 * kMs; };
+    bench.cycle(old_answer, old_answer);
+    CHECK(bench.fsm.decision_expires_ns() == bench.now + kMs + 5 * kMs);
+    bench.cycle(old_answer, [&](auto& i) { old_answer(i); i.requests.stop = true; });
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.decision_expires_ns() == bench.now + kMs + 5 * kMs);
   }
 
   // ---- Several faults at once: authority, exit, state, policy, tilt, stop

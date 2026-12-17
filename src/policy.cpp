@@ -106,7 +106,11 @@ OnnxRunner::OnnxRunner(const PolicyConfig& config)
   if (session_.GetOutputNameAllocated(0, allocator).get() != output_) throw std::runtime_error("onnx: output name");
   check_tensor(session_.GetInputTypeInfo(0), observation_size_, "input");
   check_tensor(session_.GetOutputTypeInfo(0), kJoints, "output");
-  run(std::vector<float>(static_cast<std::size_t>(observation_size_)));  // the first run is slow: not in the loop
+  // The first run is slow: it must not happen in the control loop.
+  const Action action = run(std::vector<float>(static_cast<std::size_t>(observation_size_)));
+  if (!std::all_of(action.begin(), action.end(), [](float a) { return std::isfinite(a); })) {
+    throw std::runtime_error("onnx: the output for a zero observation is not finite");
+  }
 }
 
 Action OnnxRunner::run(const std::vector<float>& observation) {

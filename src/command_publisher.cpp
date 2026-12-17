@@ -86,8 +86,7 @@ SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t f
     last_write_ns_ = now;
     // Before the write, because the message can come back before Write returns. It stays also if Write reports a
     // failure: nobody knows whether the message has left.
-    sent_.push_back(message.crc());
-    if (sent_.size() > kRemembered) sent_.pop_front();
+    sent_[sent_count_++ % kRemembered] = message.crc();
   }
   return publisher_.Write(message) ? SendResult::Sent : SendResult::Failed;
 }
@@ -95,7 +94,8 @@ SendResult CommandPublisher::publish(const JointCommand& command, std::int64_t f
 void CommandPublisher::receive(const LowCmdMsg& message) {
   const std::uint32_t crc = message_crc(message);
   const std::lock_guard<std::mutex> lock(mutex_);
-  const bool ours = crc == message.crc() && std::find(sent_.begin(), sent_.end(), crc) != sent_.end();
+  const auto end = sent_.begin() + static_cast<std::ptrdiff_t>(std::min(sent_count_, kRemembered));
+  const bool ours = crc == message.crc() && std::find(sent_.begin(), end, crc) != end;
   if (!ours) last_foreign_ns_ = now_ns();
 }
 

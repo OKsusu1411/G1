@@ -47,11 +47,18 @@ struct TorsoImu {
   std::array<float, 3> gyro{}, acc{};
 };
 
+struct MessageCounters {  // since the start
+  std::uint32_t accepted = 0;
+  std::array<std::uint32_t, static_cast<std::size_t>(Reject::Count)> rejected{};
+  std::uint32_t rejected_total() const;
+};
+
 // What the control loop gets from one read.
 struct StateSnapshot {
   RobotState state;              // newest valid LowState
   std::int64_t received_ns = 0;  // when it arrived; 0 = none yet
   TorsoImu torso;                // newest torso IMU message, logged only
+  MessageCounters counters;
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
   // are over before it looks.
   int reject_streak = 0;           // most rejected messages in a row
@@ -71,18 +78,10 @@ class StateReader {
 
   void receive(const LowStateMsg& message);  // the LowState callback; tests call it directly
 
-  struct Counters {
-    std::uint32_t accepted = 0;
-    std::array<std::uint32_t, static_cast<std::size_t>(Reject::Count)> rejected{};
-    std::uint32_t rejected_total() const;
-  };
-  Counters counters() const;
-
  private:
-  mutable std::mutex mutex_;  // protects everything below except the subscribers
+  std::mutex mutex_;  // protects everything below except the subscribers
   StateSnapshot latest_;
   int current_streak_ = 0;
-  Counters counters_;
 
   unitree::robot::ChannelSubscriber<LowStateMsg> state_subscriber_{kLowStateTopic};
   unitree::robot::ChannelSubscriber<ImuMsg> torso_subscriber_{kTorsoImuTopic};

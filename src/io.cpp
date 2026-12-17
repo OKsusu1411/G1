@@ -169,13 +169,13 @@ void StateReader::receive(const LowStateMsg& message) {
 
   const std::lock_guard<std::mutex> lock(mutex_);
   if (result != Reject::None) {
-    ++counters_.rejected[static_cast<std::size_t>(result)];
+    ++latest_.counters.rejected[static_cast<std::size_t>(result)];
     latest_.last_reject = result;
     latest_.reject_streak = std::max(latest_.reject_streak, ++current_streak_);
     latest_.wrong_mode |= result == Reject::ModeMachine || result == Reject::ModePr;
     return;
   }
-  ++counters_.accepted;
+  ++latest_.counters.accepted;
   current_streak_ = 0;
   const std::int64_t now = now_ns();
   if (latest_.received_ns != 0) {
@@ -188,23 +188,19 @@ void StateReader::receive(const LowStateMsg& message) {
 
 StateSnapshot StateReader::read() {
   const std::lock_guard<std::mutex> lock(mutex_);
-  const StateSnapshot result = latest_;
+  StateSnapshot result = latest_;
+  result.stop_chord = result.stop_chord || is_stop_chord(decode_gamepad(latest_.state.remote));  // pressed, or held
   latest_.reject_streak = current_streak_;  // a streak that is still running goes on
   latest_.longest_gap_ns = 0;
   latest_.wrong_mode = false;
-  latest_.stop_chord = is_stop_chord(decode_gamepad(latest_.state.remote));  // still held
+  latest_.stop_chord = false;
   return result;
 }
 
-std::uint32_t StateReader::Counters::rejected_total() const {
+std::uint32_t MessageCounters::rejected_total() const {
   std::uint32_t sum = 0;
   for (std::uint32_t count : rejected) sum += count;
   return sum;
-}
-
-StateReader::Counters StateReader::counters() const {
-  const std::lock_guard<std::mutex> lock(mutex_);
-  return counters_;
 }
 
 }  // namespace g1

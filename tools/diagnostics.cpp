@@ -45,8 +45,9 @@ const char* verdict(bool ok) {
   return ok ? "ok" : "PROBLEM";
 }
 
-void report(const g1::Config& config, const g1::StateSnapshot& robot, const g1::StateReader::Counters& counters,
+void report(const g1::Config& config, const g1::StateSnapshot& robot,
             const g1::AuthorityStatus& service, bool hardware, double seconds) {
+  const g1::MessageCounters& counters = robot.counters;
   const std::lock_guard<std::mutex> lock(mutex);
   const double rate = static_cast<double>(received) / seconds;
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
@@ -146,8 +147,7 @@ int run(const std::string& network, int seconds) {
   std::printf("g1_diagnostics: listening for %d s\n", seconds);
   std::fflush(stdout);
   std::this_thread::sleep_for(std::chrono::seconds(seconds));
-  const auto counters = reader.counters();
-  report(config, reader.read(), counters, service.latest(), hardware, seconds);
+  report(config, reader.read(), service.latest(), hardware, seconds);
   std::printf("g1_diagnostics: %d problem(s)\n", problems);
   return problems == 0 ? 0 : 1;
 }

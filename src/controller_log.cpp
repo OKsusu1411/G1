@@ -76,7 +76,11 @@ void ControllerLog::stop() {
 void ControllerLog::message(const std::string& text) {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (messages_.size() < kMaxWaiting) messages_.push_back(text);  // else: the terminal is stuck
+    if (messages_.size() < kMaxWaiting) {
+      messages_.push_back(text);
+    } else {
+      ++dropped_;  // the terminal does not take any more output
+    }
   }
   changed_.notify_one();
 }

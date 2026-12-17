@@ -29,12 +29,12 @@ class Controller {
   void start();  // subscribes and opens the command topic; the network must be open. Nothing is sent yet
   void run();    // the control loop; returns when the program should end
   bool lost_authority() const { return fsm_.lost_authority(); }
-  std::string report() const;  // timing and counters as text
+  std::string report();  // timing and counters as text
 
  private:
   void run_cycle();
-  FsmInput read_inputs();  // without the requests of the operator
-  SendResult send(const PolicyOutput& policy_output, std::int64_t foreign_seen_ns);
+  enum class Read { First, Second };  // the second read of a cycle takes only stop and exit from the operator
+  FsmInput read_inputs(Read read);
 
   const Config config_;
   const bool hardware_;

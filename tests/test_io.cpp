@@ -111,7 +111,8 @@ int main() {
   CHECK(reader.read().stop_chord && reader.read().stop_chord);  // held
   reader.receive(good);
   reader.read();
-  CHECK(reader.counters().accepted == 10 && reader.counters().rejected_total() == 7);
+  snapshot = reader.read();
+  CHECK(snapshot.counters.accepted == 10 && snapshot.counters.rejected_total() == 7);
 
   // ---- Remote
   std::array<std::uint8_t, 40> packet{};

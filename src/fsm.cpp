@@ -65,7 +65,15 @@ void Fsm::update(const FsmInput& input) {
 
 void Fsm::recheck(const FsmInput& input) {
   const Finding finding = first_fault(input);
-  if (finding.fault == Fault::None) return;
+  if (finding.fault == Fault::None) {
+    // The first moment at which one of the ages that were just accepted is over its limit.
+    decision_expires_ns_ = input.robot.received_ns + to_ns(config_.control.state_timeout_s);
+    if (mode_ == Mode::RL) decision_expires_ns_ = std::min(decision_expires_ns_, target_expires_ns());
+    if (hardware_) decision_expires_ns_ = std::min(decision_expires_ns_, input.authority.checked_ns + kAuthorityMaxAgeNs);
+    return;
+  }
+  // With a fault only damping is possible, for which the age of the robot state does not matter.
+  decision_expires_ns_ = hardware_ ? input.authority.checked_ns + kAuthorityMaxAgeNs : kNeverExpires;
   if (armed_now_) {  // nothing has been sent yet: as if the arm key had never been pressed
     mode_ = Mode::Idle;
     rl_entries_ = 0;
@@ -76,8 +84,6 @@ void Fsm::recheck(const FsmInput& input) {
   }
   react(finding, input.now_ns);
 }
-
-void Fsm::command_expired(std::int64_t now_ns) { react({Fault::PolicyError, "stale policy target at sending"}, now_ns); }
 
 // ------------------------------------------------------------------------------------------------------------ faults
 
@@ -99,7 +105,7 @@ Fsm::Finding Fsm::first_fault(const FsmInput& input) const {
   // 4. The policy failed or its result is too old to be sent.
   if (mode_ == Mode::RL) {
     if (!input.policy_error.empty()) return {Fault::PolicyError, "policy error: " + input.policy_error};
-    if (input.now_ns > command_expires_ns()) {
+    if (input.now_ns > target_expires_ns()) {
       return {Fault::PolicyError, first_command_pending_ ? "first policy target too late" : "stale policy target"};
     }
   }
@@ -157,7 +163,7 @@ bool Fsm::motion_service_released(const FsmInput& input) const {
   return input.authority.released() && input.now_ns - input.authority.checked_ns <= kAuthorityMaxAgeNs;
 }
 
-std::int64_t Fsm::command_expires_ns() const {
+std::int64_t Fsm::target_expires_ns() const {
   const std::int64_t expires = command_state_ns_ + to_ns(config_.control.command_timeout_s);
   if (!first_command_pending_) return expires;
   return std::min(expires, mode_start_ns_ + to_ns(config_.control.first_command_timeout_s));

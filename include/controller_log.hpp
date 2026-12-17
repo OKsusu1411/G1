@@ -59,7 +59,7 @@ class ControllerLog {
 
   void message(const std::string& text);  // printed as "g1_ctrl: <text>"
   void add(const CycleRecord& record);
-  std::uint64_t dropped() const { return dropped_; }  // records lost because the disk was too slow
+  std::uint64_t dropped() const { return dropped_; }  // records and messages lost: disk or terminal too slow
 
  private:
   void run();

@@ -61,8 +61,7 @@ void Controller::run_cycle() {
   record.start_ns = now_ns();
 
   // 1. Read the newest state and the requests of the operator. 2. Let the state machine decide.
-  FsmInput input = read_inputs();
-  input.requests = input_.take_requests();
+  const FsmInput input = read_inputs(Read::First);
   std::uint32_t tick = input.robot.state.tick;
   fsm_.update(input);
 
@@ -86,33 +85,38 @@ void Controller::run_cycle() {
   }
 
   // 4. Check again with the newest inputs, then 5. send. Idle and Silent send nothing.
+  // If this thread was held up between 4 and 5, the publisher finds that the check has expired: check once more. The
+  // state machine then sees what is too old and chooses damping or silence.
   const std::int64_t send_start_ns = now_ns();
-  SendResult result = SendResult::Failed;
-  bool target_sent = false;
-  if (fsm_.publishing()) {
-    FsmInput newest = read_inputs();
-    newest.requests = input_.take_stop(newest.robot.stop_chord);
+  const std::int64_t previous_write_ns = publisher_.last_write_ns();
+  SendResult result = SendResult::Expired;
+  std::int64_t authority_ns = 0;
+  for (int attempt = 0; attempt < 2 && result == SendResult::Expired && fsm_.publishing(); ++attempt) {
+    FsmInput newest = read_inputs(Read::Second);
     newest.policy_error = policy_error;
     tick = newest.robot.state.tick;
+    authority_ns = newest.authority.checked_ns;
     fsm_.recheck(newest);
     if (fsm_.publishing()) {
-      const std::int64_t previous_write_ns = publisher_.last_write_ns();
-      result = send(policy_output, newest.last_foreign_ns);
-      target_sent = fsm_.mode() == Mode::RL && result == SendResult::Sent;
-      const std::int64_t write_ns = publisher_.last_write_ns();
-      const bool written = write_ns != previous_write_ns;
-      if (written && previous_write_ns != 0) {
-        const std::int64_t interval = write_ns - previous_write_ns;
-        command_interval_.add(interval);
-        jitter_.add(std::llabs(interval - static_cast<std::int64_t>(config_.control.period_s * 1e9)));
-      }
-      if (written) {
-        record.state_age_ns = write_ns - input.robot.received_ns;
-        state_age_.add(record.state_age_ns);
-      }
-      if (written && hardware_) authority_age_.add(write_ns - newest.authority.checked_ns);
-      send_.add(now_ns() - send_start_ns);
+      result = publisher_.publish(fsm_.command(newest.now_ns, policy_output.q_target), newest.last_foreign_ns,
+                                  fsm_.decision_expires_ns());
     }
+  }
+  // After ForeignCommand nothing was sent, and the next cycle goes to Silent. After Failed nothing can be done here;
+  // the next cycle sends a new command.
+  if (result == SendResult::Sent) fsm_.command_sent();
+  if (result == SendResult::Failed) ++write_errors_;
+  const bool target_sent = result == SendResult::Sent && fsm_.mode() == Mode::RL;
+  if (const std::int64_t write_ns = publisher_.last_write_ns(); write_ns != previous_write_ns) {
+    if (previous_write_ns != 0) {
+      const std::int64_t interval = write_ns - previous_write_ns;
+      command_interval_.add(interval);
+      jitter_.add(std::llabs(interval - static_cast<std::int64_t>(config_.control.period_s * 1e9)));
+    }
+    record.state_age_ns = write_ns - input.robot.received_ns;
+    state_age_.add(record.state_age_ns);
+    if (hardware_) authority_age_.add(write_ns - authority_ns);
+    send_.add(now_ns() - send_start_ns);
   }
   if (policy_step && !target_sent) ++discarded_targets_;
 
@@ -144,35 +148,18 @@ void Controller::run_cycle() {
   log_.add(record);
 }
 
-FsmInput Controller::read_inputs() {
+FsmInput Controller::read_inputs(Read read) {
   FsmInput input;
   input.robot = reader_.read();
   input.last_foreign_ns = publisher_.last_foreign_ns();
   if (hardware_) input.authority = motion_service_.latest();
-  input.now_ns = now_ns();
+  input.requests = read == Read::First ? input_.take_requests() : input_.take_stop(input.robot.stop_chord);
+  input.now_ns = now_ns();  // last: waiting for any of the above counts as age
   return input;
 }
 
-SendResult Controller::send(const PolicyOutput& policy_output, std::int64_t foreign_seen_ns) {
-  SendResult result;
-  if (fsm_.mode() == Mode::RL) {
-    result = publisher_.publish(fsm_.command(now_ns(), policy_output.q_target), foreign_seen_ns, fsm_.command_expires_ns());
-    if (result == SendResult::Sent) fsm_.command_sent();
-    if (result == SendResult::Expired) {
-      fsm_.command_expired(now_ns());  // -> Passive
-      result = publisher_.publish(fsm_.command(now_ns(), {}), foreign_seen_ns);
-    }
-  } else {
-    result = publisher_.publish(fsm_.command(now_ns(), {}), foreign_seen_ns);
-  }
-  // ForeignCommand: nothing was sent, and the next cycle goes to Silent.
-  // Failed: nothing else can be done; the next cycle sends a new command.
-  if (result == SendResult::Failed) ++write_errors_;
-  return result;
-}
-
-std::string Controller::report() const {
-  const auto counters = reader_.counters();
+std::string Controller::report() {
+  const MessageCounters counters = reader_.read().counters;
   std::string text;
   const auto line = [&](const char* name, const DurationStats& stats, const char* note) {
     char label[24];

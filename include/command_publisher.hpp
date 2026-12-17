@@ -2,9 +2,8 @@
 // another program that commands the motors.
 #pragma once
 
+#include <array>
 #include <cstdint>
-#include <deque>
-#include <limits>
 #include <mutex>
 #include <unitree/idl/hg/LowCmd_.hpp>
 #include <unitree/robot/channel/channel_publisher.hpp>
@@ -23,7 +22,6 @@ std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowSta
 LowCmdMsg encode(const JointCommand& command);
 
 enum class SendResult { Sent, Failed, Expired, ForeignCommand };
-inline constexpr std::int64_t kNeverExpires = std::numeric_limits<std::int64_t>::max();
 
 class CommandPublisher {
  public:
@@ -47,7 +45,8 @@ class CommandPublisher {
   // are the last 0.13 s of sending.
   static constexpr std::size_t kRemembered = 13;
   mutable std::mutex mutex_;
-  std::deque<std::uint32_t> sent_;
+  std::array<std::uint32_t, kRemembered> sent_{};  // ring, `sent_count_ % kRemembered` is the oldest
+  std::size_t sent_count_ = 0;
   std::int64_t last_foreign_ns_ = 0;
 
   std::int64_t last_write_ns_ = 0;  // used by the control loop only

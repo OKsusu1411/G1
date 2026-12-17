@@ -50,9 +50,8 @@ class Fsm {
   // takes the arming back before a single command was sent.
   void recheck(const FsmInput& input);
 
-  // What became of the command of this cycle: it was sent, or it was too old at the last moment (-> Passive).
+  // Tells the state machine that the command of this cycle was sent.
   void command_sent() { first_command_pending_ = false; }
-  void command_expired(std::int64_t now_ns);
 
   Mode mode() const { return mode_; }
   bool publishing() const { return mode_ == Mode::Passive || mode_ == Mode::FixStand || mode_ == Mode::RL; }
@@ -60,7 +59,8 @@ class Fsm {
   bool lost_authority() const { return lost_authority_; }
   bool entered_rl() const { return entered_rl_; }       // RL began in this cycle: reset the policy
   int rl_entries() const { return rl_entries_; }
-  std::int64_t command_expires_ns() const;              // an RL command must be sent before this time
+  // The last recheck() is valid until this time. A command that is not sent by then needs another one.
+  std::int64_t decision_expires_ns() const { return decision_expires_ns_; }
 
   // The command of the current mode. `q_target` is used in RL only.
   JointCommand command(std::int64_t now_ns, const JointArray& q_target) const;
@@ -81,6 +81,7 @@ class Fsm {
 
   std::string state_problem(const FsmInput& input) const;  // empty = the LowState is usable
   bool motion_service_released(const FsmInput& input) const;
+  std::int64_t target_expires_ns() const;
   void go(Mode mode, const std::string& reason);
   void enter_rl(std::int64_t now_ns, const std::string& reason);
   void refuse(const std::string& reason) { events_.push_back("refused: " + reason); }
@@ -96,6 +97,7 @@ class Fsm {
   int rl_entries_ = 0;
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
   std::int64_t foreign_at_arming_ns_ = 0, not_released_at_arming_ns_ = 0;
+  std::int64_t decision_expires_ns_ = 0;
   std::int64_t command_state_ns_ = 0;  // reception time of the LowState used by the policy step of this cycle
   JointArray fixstand_start_q_{};
   std::vector<std::string> events_;
