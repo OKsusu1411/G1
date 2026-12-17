@@ -56,27 +56,22 @@ class ObservationBuilder {
   std::vector<float> observation_;
 };
 
-// One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor throws if the file cannot
-// be loaded or has other tensor names, types or sizes.
+// One float32 tensor "observations" [1, 546] -> "actions" [1, 23]. The constructor runs the network once; ONNX Runtime
+// throws if the file cannot be loaded or has other tensor names, types or sizes.
 class OnnxRunner {
  public:
   explicit OnnxRunner(const Config& config);
   Action run(const std::vector<float>& observation);
 
  private:
-  std::int64_t observation_size_;
   Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "g1_policy"};
   Ort::Session session_{nullptr};
   Ort::MemoryInfo memory_ = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 };
 
-// q_target = q_default + action_scale * action, reordered from policy order to joint order. No clip, no clamp (O12).
+// q_target = q_default + action_scale * action, reordered from policy order to joint order. No clip, no clamp: the
+// training has none.
 JointArray action_to_target(const Config& config, const Action& action);
-
-struct PolicyOutput {
-  Action action{};        // raw, policy order
-  JointArray q_target{};  // [rad], joint order
-};
 
 class Policy {
  public:
@@ -85,10 +80,10 @@ class Policy {
   // `inference` is OnnxRunner::run in the program; tests pass functions that are slow, throw or return NaN.
   Policy(const Config& config, Inference inference);
 
-  void reset() { observation_.reset(); }  // at every RL entry
+  void reset() { observation_.reset(); }  // before every RL episode
 
-  // One control step. Throws if the inference fails or an action is not finite.
-  PolicyOutput step(const RobotState& state, const VelocityCommand& command);
+  // One control step: joint target [rad]. Throws if the inference fails or an action is not finite.
+  JointArray step(const RobotState& state, const VelocityCommand& command);
 
  private:
   const Config config_;

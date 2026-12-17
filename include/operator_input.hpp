@@ -4,17 +4,19 @@
 
 #include <termios.h>
 
-#include <array>
 #include <atomic>
 #include <istream>
 #include <mutex>
 #include <string>
-#include <thread>
 
 #include "config.hpp"
 #include "types.hpp"
 
 namespace g1 {
+
+inline constexpr const char* kKeyHelp =
+    "keys: a arm (Passive) | f FixStand | r RL | space stop (Passive) | q exit | w/s vx +/-0.1 | j/l wz +/-0.1\n"
+    "remote: L2 + B stop (Passive)";
 
 struct Requests {
   bool arm = false, fixstand = false, rl = false;  // activations
@@ -24,45 +26,33 @@ struct Requests {
 // Hardware mode starts only after a person has typed HARDWARE at a terminal.
 bool operator_confirms_hardware(std::istream& input, bool input_is_terminal);
 
+// Keys are collected by a thread and taken by the control loop. Must never be destroyed after start_keyboard().
 class OperatorInput {
  public:
-  explicit OperatorInput(const Config& config) : vx_range_(config.vx_range), wz_range_(config.wz_range) {}
-  ~OperatorInput() { stop_keyboard(); }
+  explicit OperatorInput(const Config& config) : config_(config) {}
 
-  // Reads keys from stdin in its own thread. A terminal is switched to single keys without echo, and back by
-  // stop_keyboard(). If stdin is closed, the controller keeps running with the last command.
-  void start_keyboard();
-  void stop_keyboard();
+  void start_keyboard();    // single keys without echo. If stdin is closed, the last command stays
+  void restore_terminal();  // before the program ends
+  void handle_key(char key);
+  void request_exit() { exit_ = true; }  // for signal handlers: only sets an atomic flag
 
-  static const char* help();
-  // Applies one key; returns false for a key without meaning.
-  bool handle_key(char key);
-
-  // For signal handlers: only sets an atomic flag.
-  void request_exit() { exit_ = true; }
-
-  // Both are called by the control loop. take_requests() returns everything since the last call. take_stop() returns
-  // only stop and exit; if one of them is set, or `remote_stop`, activations that still wait are deleted.
-  Requests take_requests();
+  Requests take_requests();  // everything since the last call
+  // For the second check of a cycle: only stop and exit. A stop, also the one of the remote, deletes the activations
+  // that still wait, so that a key pressed before a stop cannot act after it.
   Requests take_stop(bool remote_stop);
 
-  VelocityCommand velocity() const;
+  VelocityCommand velocity();
   std::string take_message();  // text for the operator after a velocity key
 
  private:
-  void read_keys();
+  const Config config_;
+  std::atomic<bool> exit_{false};  // not protected by the mutex: a signal handler must not lock
 
-  std::atomic<bool> stop_{false}, exit_{false};
-  static_assert(std::atomic<bool>::is_always_lock_free, "needed in signal handlers");
-
-  mutable std::mutex mutex_;  // protects the next four
-  Requests activations_;
+  std::mutex mutex_;  // protects the next four
+  Requests pending_;
   double vx_ = 0, wz_ = 0;  // start with zero velocity; vy is always 0
   std::string message_;
 
-  const std::array<double, 2> vx_range_, wz_range_;
-  std::atomic<bool> quit_{false};
-  std::thread thread_;
   bool terminal_changed_ = false;
   termios saved_terminal_{};
 };

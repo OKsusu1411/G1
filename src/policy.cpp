@@ -23,6 +23,7 @@ ObservationBuilder::ObservationBuilder(const Config& config)
   agents_[1].joints = config.leg_joint_order;
   agents_[1].first_action = agents_[0].joints.size();
 
+  // The phase is counted in whole steps, so that it does not drift over a long run.
   const double steps = config.gait_phase_period_s * config.control_frequency_hz;
   steps_per_period_ = static_cast<int>(std::lround(steps));
   if (steps_per_period_ < 1 || std::fabs(steps - steps_per_period_) > 1e-6) {
@@ -45,7 +46,7 @@ const std::vector<float>& ObservationBuilder::step(const RobotState& state, cons
   phase_step_ = (phase_step_ + 1) % steps_per_period_;
 
   observation_.clear();
-  for (Agent& agent : agents_) {
+  for (Agent& agent : agents_) {  // each agent sees only its own joints, but the same base quantities
     const auto frame_start = static_cast<std::ptrdiff_t>(observation_.size());
     const auto add = [&](double value) { observation_.push_back(static_cast<float>(value)); };
     for (float value : state.gyro) add(value);
@@ -62,7 +63,8 @@ const std::vector<float>& ObservationBuilder::step(const RobotState& state, cons
     }
     const auto frame_size = static_cast<std::ptrdiff_t>(observation_.size()) - frame_start;
     observation_.insert(observation_.end(), agent.history.begin(), agent.history.end());
-    // history: drop the oldest frame, append the current one
+    // The current frame goes into the history only now: the network gets it once, in front of the earlier ones.
+    // Drop the oldest frame, append the current one.
     std::copy(agent.history.begin() + frame_size, agent.history.end(), agent.history.begin());
     std::copy_n(observation_.begin() + frame_start, frame_size, agent.history.end() - frame_size);
   }
@@ -71,45 +73,21 @@ const std::vector<float>& ObservationBuilder::step(const RobotState& state, cons
 
 // ------------------------------------------------------------------------------------------------------ OnnxRunner
 
-namespace {
-void check_tensor(const Ort::TypeInfo& info, std::int64_t size, const std::string& name) {
-  if (info.GetONNXType() != ONNX_TYPE_TENSOR) throw std::runtime_error("onnx: " + name + " is not a tensor");
-  const auto tensor = info.GetTensorTypeAndShapeInfo();
-  if (tensor.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
-    throw std::runtime_error("onnx: " + name + " is not float32");
-  }
-  const auto shape = tensor.GetShape();
-  if (shape.size() != 2 || !(shape[0] == -1 || shape[0] == 1) || shape[1] != size) {
-    throw std::runtime_error("onnx: the shape of " + name + " is not [batch, " + std::to_string(size) + "]");
-  }
-}
-}  // namespace
-
-OnnxRunner::OnnxRunner(const Config& config) : observation_size_(observation_size(config)) {
+OnnxRunner::OnnxRunner(const Config& config) {
   Ort::SessionOptions options;
   options.SetGraphOptimizationLevel(ORT_ENABLE_EXTENDED);
   options.SetIntraOpNumThreads(1);  // a small network: worker threads would only add jitter
   options.SetInterOpNumThreads(1);
-  session_ = Ort::Session(env_, config.policy_path.c_str(), options);  // throws if the file cannot be loaded
-
-  if (session_.GetInputCount() != 1 || session_.GetOutputCount() != 1) {
-    throw std::runtime_error("onnx: expected one input and one output");
-  }
-  check_tensor(session_.GetInputTypeInfo(0), observation_size_, "input");
-  check_tensor(session_.GetOutputTypeInfo(0), kJoints, "output");
-  // The first run is slow: it must not happen in the control loop. It also throws if the tensors have other names.
-  const Action action = run(std::vector<float>(static_cast<std::size_t>(observation_size_)));
-  if (!std::all_of(action.begin(), action.end(), [](float a) { return std::isfinite(a); })) {
-    throw std::runtime_error("onnx: the output for a zero observation is not finite");
-  }
+  session_ = Ort::Session(env_, config.policy_path.c_str(), options);
+  // The first run is slow, so it must not happen in the control loop. It also proves the tensor contract: ONNX Runtime
+  // compares names, types and shapes with the tensors that run() passes.
+  run(std::vector<float>(static_cast<std::size_t>(observation_size(config))));
 }
 
 Action OnnxRunner::run(const std::vector<float>& observation) {
-  if (static_cast<std::int64_t>(observation.size()) != observation_size_) {
-    throw std::runtime_error("onnx: observation size mismatch");
-  }
   Action action{};
-  const std::array<std::int64_t, 2> input_shape = {1, observation_size_}, output_shape = {1, kJoints};
+  const std::array<std::int64_t, 2> input_shape = {1, static_cast<std::int64_t>(observation.size())};
+  const std::array<std::int64_t, 2> output_shape = {1, kJoints};
   // ONNX Runtime does not write to inputs; its C++ interface only lacks the const version.
   const Ort::Value input = Ort::Value::CreateTensor<float>(memory_, const_cast<float*>(observation.data()),
                                                            observation.size(), input_shape.data(), 2);
@@ -120,6 +98,7 @@ Action OnnxRunner::run(const std::vector<float>& observation) {
 
 // ---------------------------------------------------------------------------------------------------------- Policy
 
+// The policy lists its joints by agent, with left and right alternating; the robot side uses kJointNames order.
 JointArray action_to_target(const Config& config, const Action& action) {
   JointArray q_target{};
   const auto scale = static_cast<float>(config.action_scale);
@@ -135,17 +114,15 @@ JointArray action_to_target(const Config& config, const Action& action) {
 Policy::Policy(const Config& config, Inference inference)
     : config_(config), observation_(config), inference_(std::move(inference)) {}
 
-PolicyOutput Policy::step(const RobotState& state, const VelocityCommand& command) {
-  PolicyOutput output;
-  output.action = inference_(observation_.step(state, command));
-
+JointArray Policy::step(const RobotState& state, const VelocityCommand& command) {
+  const Action action = inference_(observation_.step(state, command));
+  const JointArray q_target = action_to_target(config_, action);
   // Every target depends on one action, so this finds a NaN in the action as well as an overflow in the scaling.
-  output.q_target = action_to_target(config_, output.action);
-  if (!std::all_of(output.q_target.begin(), output.q_target.end(), [](float q) { return std::isfinite(q); })) {
+  if (!std::all_of(q_target.begin(), q_target.end(), [](float q) { return std::isfinite(q); })) {
     throw std::runtime_error("non-finite action");
   }
-  observation_.set_previous_action(output.action);  // raw, before scaling, as in the training
-  return output;
+  observation_.set_previous_action(action);  // raw, before scaling, as in the training
+  return q_target;
 }
 
 }  // namespace g1

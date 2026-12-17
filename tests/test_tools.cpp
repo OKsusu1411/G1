@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 
 #include <atomic>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -23,6 +24,8 @@ void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
     q[16] = 1.25F;  // left elbow, slot 18
     LowStateMsg message = robot_message(tick, q);
     message.motor_state()[26].temperature()[1] = 61;
+    const float sticks[5] = {0.1F, 0.2F, 0.3F, 0.4F, 0.5F};  // lx, rx, ry, l2, ly
+    std::memcpy(message.wireless_remote().data() + 4, sticks, sizeof sticks);
     if (fault == 1) message.mode_machine(4);
     if (fault == 2) message.motor_state()[3].motorstate(0x80);
     seal(message);
@@ -67,6 +70,7 @@ int main(int argc, char** argv) {
   CHECK(run(diagnostics + " sim 2") == 0);
   CHECK(says("mode_machine 10, expected 10") && says("0 rejected") && says("right_wrist_roll_joint, 61 deg C"));
   CHECK(says("slot 18 left_elbow_joint") && says("q   1.250 rad") && says("0 problem(s)"));
+  CHECK(says("sticks (0.10, 0.50) (0.20, 0.30)"));
 
   fault = 1;
   CHECK(run(diagnostics + " sim 1") == 1);

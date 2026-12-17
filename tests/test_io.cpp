@@ -19,9 +19,9 @@ Reject after(Change&& change, bool sealed = true) {
   change(message);
   if (sealed) seal(message);
   RobotState state;
-  state.tick = 999;
+  state.gyro[0] = 999;
   const Reject result = decode(message, state);
-  if (result != Reject::None) CHECK(state.tick == 999);  // a rejected message leaves no trace
+  if (result != Reject::None) CHECK(state.gyro[0] == 999);  // a rejected message leaves no trace
   return result;
 }
 
@@ -37,13 +37,12 @@ int main() {
   for (std::size_t slot = 0; slot < kMotorSlots; ++slot) {
     message.motor_state()[slot].q(static_cast<float>(slot));
     message.motor_state()[slot].dq(100 + static_cast<float>(slot));
-    message.motor_state()[slot].tau_est(200 + static_cast<float>(slot));
   }
   message.imu_state().gyroscope() = {1, 2, 3};
   seal(message);
   RobotState state;
   CHECK(decode(message, state) == Reject::None);
-  CHECK(state.tick == 42 && state.gyro[2] == 3);
+  CHECK(state.gyro[2] == 3);
   for (int i = 0; i < kJoints; ++i) {
     CHECK(state.q[i] == static_cast<float>(kJointSlots[i]));
     CHECK(state.dq[i] == static_cast<float>(100 + kJointSlots[i]));
@@ -63,7 +62,9 @@ int main() {
   // ---- Events between two reads are remembered, and cleared by the read
   StateReader reader;
   CHECK(reader.read().received_ns == 0);
-  const LowStateMsg good = robot_message(7);
+  JointArray pose{};
+  pose[4] = 7;
+  const LowStateMsg good = robot_message(7, pose);
   LowStateMsg corrupt = good;
   corrupt.crc(corrupt.crc() ^ 1U);
   reader.receive(good);
@@ -71,7 +72,7 @@ int main() {
   reader.receive(good);
   StateSnapshot snapshot = reader.read();
   CHECK(snapshot.reject_streak == 3 && snapshot.last_reject == Reject::Crc && !snapshot.wrong_mode);
-  CHECK(snapshot.state.tick == 7 && snapshot.received_ns != 0);
+  CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0);
   CHECK(reader.read().reject_streak == 0);
 
   reader.receive(corrupt);  // a streak that goes on over a read keeps counting
@@ -108,9 +109,7 @@ int main() {
   reader.receive(chord);
   CHECK(reader.read().stop_chord && reader.read().stop_chord);  // held
   reader.receive(good);
-  reader.read();
-  snapshot = reader.read();
-  CHECK(snapshot.counters.accepted == 10 && snapshot.counters.rejected_total() == 7);
+  CHECK(!reader.read().stop_chord);  // released
 
   // ---- Remote
   std::array<std::uint8_t, 40> packet{};

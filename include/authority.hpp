@@ -1,5 +1,6 @@
 // Is the robot's own motion controller switched off? Hardware mode only.
-// The motion service is asked every 0.5 s in a separate thread, because the question blocks. Only the read-only
+// DDS lets any number of programs command the motors, so we have to find out ourselves whether we are the only one.
+// The robot's motion service is asked every 0.5 s in a separate thread, because the question blocks. Only the read-only
 // CheckMode is used: this program never releases or selects a motion mode. The operator does that.
 #ifndef G1_AUTHORITY_HPP
 #define G1_AUTHORITY_HPP
@@ -29,7 +30,6 @@ class MotionServiceMonitor {
   std::int64_t last_not_released_ns() const { return last_not_released_ns_; }
 
  private:
-  void poll();
   mutable std::mutex mutex_;
   AuthorityStatus latest_;
   std::atomic<std::int64_t> last_not_released_ns_{0};

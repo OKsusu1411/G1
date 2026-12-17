@@ -84,7 +84,7 @@ int main() {
   CHECK_REFUSED(OnnxRunner(odd), "nonexistent.onnx");
   odd = config;
   odd.history_length = 4;
-  CHECK_REFUSED(OnnxRunner(odd), "shape of input");
+  CHECK_REFUSED(OnnxRunner(odd), "invalid dimensions for input");  // ONNX Runtime compares the tensors itself
   // Files that are not the expected network: damaged, or the same network with another tensor name.
   const std::string network = read_file(config.policy_path);
   odd = config;
@@ -92,11 +92,11 @@ int main() {
   CHECK_REFUSED(OnnxRunner(odd), "");
   for (const std::string name : {"observations", "actions"}) {
     write_file("g1_test_policy.onnx", replaced(network, name, std::string(name.size(), 'x')));
-    CHECK_REFUSED(OnnxRunner(odd), name == "actions" ? "output name" : "input name");
+    CHECK_REFUSED(OnnxRunner(odd), name == "actions" ? "Invalid output name" : "Invalid input name");
   }
   std::filesystem::remove(odd.policy_path);
   OnnxRunner onnx(config);
-  CHECK_REFUSED(onnx.run(std::vector<float>(545)), "size mismatch");
+  CHECK_REFUSED(onnx.run(std::vector<float>(545)), "invalid dimensions for input");
 
   // ---- Recorded steps
   const std::string sample_file = SOURCE_DIR "/tests/data/o2_samples.bin";
@@ -122,7 +122,8 @@ int main() {
     return action;
   };
 
-  Policy policy(config, [&](const std::vector<float>& observation) { return onnx.run(observation); });
+  Action raw{};  // what the network returned inside policy.step()
+  Policy policy(config, [&](const std::vector<float>& observation) { return raw = onnx.run(observation); });
   for (int pass = 0; pass < 2; ++pass) {  // the second pass starts with a reset in the middle of an episode
     Worst observation, action, target, chain;
     float largest = 0;
@@ -137,13 +138,13 @@ int main() {
 
       const Action from_recorded = onnx.run(std::vector<float>(recorded, recorded + 546));
       const JointArray q_target = action_to_target(config, recorded_action(k));
-      const PolicyOutput output = policy.step(state(k), command(k));  // feeds back its own actions
+      policy.step(state(k), command(k));  // feeds back its own actions
       for (int i = 0; i < kJoints; ++i) {
         action.add(from_recorded[i], samples["action_onnx"].row(k)[i]);
         action.add(from_recorded[i], samples["action_torch"].row(k)[i]);
         target.add(q_target[i], samples["target"].row(k)[i]);
-        chain.add(output.action[i], samples["action_onnx"].row(k)[i]);
-        largest = std::max(largest, std::fabs(output.action[i]));
+        chain.add(raw[i], samples["action_onnx"].row(k)[i]);
+        largest = std::max(largest, std::fabs(raw[i]));
       }
     }
     std::printf("max difference: observation %.2e, action %.2e, target %.2e rad, whole chain %.2e (largest action %.2f)\n",

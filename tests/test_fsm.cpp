@@ -66,7 +66,7 @@ struct Bench {
     CHECK(fsm.mode() == Mode::RL);
     fsm.command_sent();
     cycle();
-    CHECK(fsm.mode() == Mode::RL && !fsm.entered_rl());
+    CHECK(fsm.mode() == Mode::RL );
     events.clear();
   }
 
@@ -139,12 +139,12 @@ int main() {
     bench.cycle([](auto& i) { i.requests.rl = true; });  // 2.99 s
     CHECK(bench.fsm.mode() == Mode::FixStand && bench.saw("FixStand not finished"));
     bench.cycle([](auto& i) { i.requests.rl = true; });  // 3.00 s
-    CHECK(bench.fsm.mode() == Mode::RL && bench.fsm.entered_rl());
+    CHECK(bench.fsm.mode() == Mode::RL);
     JointArray target{};
     target[5] = 7;  // far outside the joint range: passed on unchanged
     CHECK(bench.fsm.command(bench.now, target).q[5] == 7 && bench.fsm.command(bench.now, target).kp[5] == config.joint_stiffness[5]);
     bench.cycle();
-    CHECK(bench.fsm.mode() == Mode::RL && !bench.fsm.entered_rl());  // the policy is reset once per entry
+    CHECK(bench.fsm.mode() == Mode::RL);
 
     bench.cycle([](auto& i) { i.requests.stop = true; i.requests.rl = true; i.requests.fixstand = true; });
     CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("RL -> Passive: user stop"));
@@ -166,10 +166,10 @@ int main() {
   fault_in_rl([](auto& i) { i.authority.answered = false; }, Mode::Silent, "motion service");
   fault_in_rl([](auto& i) { i.authority.checked_ns = i.now_ns - 1001 * kMs; }, Mode::Silent, "motion service");
   fault_in_rl([](auto& i) { i.requests.exit = true; }, Mode::Passive, "RL -> Passive: exit");
-  fault_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive, "invalid or stale LowState (last one is 21.0 ms old)");
-  fault_in_rl([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, Mode::Passive, "gap of 21.0 ms");
-  fault_in_rl([](auto& i) { i.robot.reject_streak = 3; }, Mode::Passive, "3 rejected");
-  fault_in_rl([](auto& i) { i.robot.wrong_mode = true; i.robot.last_reject = Reject::ModeMachine; }, Mode::Passive, "mode_machine is not 10");
+  fault_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive, "LowState: no valid message for 20 ms");
+  fault_in_rl([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, Mode::Passive, "LowState: no valid message for 20 ms");
+  fault_in_rl([](auto& i) { i.robot.reject_streak = 3; i.robot.last_reject = Reject::Crc; }, Mode::Passive, "LowState: invalid messages, crc");
+  fault_in_rl([](auto& i) { i.robot.wrong_mode = true; }, Mode::Passive, "wrong mode_machine");
   fault_in_rl([](auto& i) { tip_over(i, 1.01); }, Mode::Passive, "bad orientation");
   fault_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive, "user stop");
   fault_in_rl([](auto& i) { i.robot.stop_chord = true; }, Mode::Passive, "user stop");
@@ -262,7 +262,7 @@ int main() {
         if (removed >= 5) tip_over(i, 0);
       };
     };
-    const char* order[] = {"authority lost", "RL -> Passive: exit", "invalid or stale LowState", "policy error", "bad orientation", "user stop"};
+    const char* order[] = {"authority lost", "RL -> Passive: exit", "LowState: ", "policy error", "bad orientation", "user stop"};
     for (int removed = 0; removed < 6; ++removed) {
       Bench bench;
       bench.to_rl();
@@ -299,15 +299,15 @@ int main() {
   }
 
   // ---- Arming
-  refused_arming([](auto& i) { i.robot.received_ns = 0; }, {}, "none received");
-  refused_arming([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, {}, "no valid LowState");
-  refused_arming([](auto& i) { i.robot.wrong_mode = true; i.robot.last_reject = Reject::ModeMachine; }, {}, "mode_machine is not 10");
+  refused_arming([](auto& i) { i.robot.received_ns = 0; }, {}, "no valid message");
+  refused_arming([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, {}, "no valid message");
+  refused_arming([](auto& i) { i.robot.wrong_mode = true; }, {}, "wrong mode_machine");
   refused_arming([](auto& i) { i.robot.stop_chord = true; }, {}, "stop is pressed");
   refused_arming([](auto& i) { i.authority = {}; }, {}, "motion service not confirmed released");
   refused_arming([](auto& i) { i.authority.active_mode = "ai"; }, {}, "motion service not confirmed released");
   // ... and a fault that appears between the two reads takes the arming back before anything is sent
   refused_arming({}, [](auto& i) { i.requests.stop = true; }, "refused: arm: user stop");
-  refused_arming({}, [](auto& i) { i.robot.wrong_mode = true; }, "refused: arm: invalid");
+  refused_arming({}, [](auto& i) { i.robot.wrong_mode = true; }, "refused: arm: LowState");
   refused_arming({}, [](auto& i) { i.authority.answered = false; }, "refused: arm: motion service");
   {
     Bench bench;

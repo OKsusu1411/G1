@@ -58,7 +58,8 @@ int main() {
   const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
   OperatorInput input(config);
   CHECK(input.velocity().vx == 0 && input.velocity().vy == 0 && input.velocity().wz == 0);
-  CHECK(!input.handle_key('x') && input.take_message().empty());
+  input.handle_key('x');  // no meaning
+  CHECK(input.take_message().empty());
   input.handle_key('w');
   input.handle_key('l');
   CHECK_NEAR(input.velocity().vx, 0.1, 1e-6);

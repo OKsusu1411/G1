@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unitree/idl/hg/IMUState_.hpp>
 #include <unitree/idl/hg/LowCmd_.hpp>
 
 #include "authority.hpp"
@@ -23,8 +24,10 @@ namespace {
 
 // Shared with the SDK callbacks, which can run until the process ends: static lifetime.
 std::mutex mutex;
-g1::LowStateMsg newest;  // as received, also if it is invalid
-std::uint64_t received = 0, commands = 0;
+using ImuMsg = unitree_hg::msg::dds_::IMUState_;
+g1::LowStateMsg newest, newest_valid;
+ImuMsg torso;
+std::uint64_t received = 0, rejected = 0, torso_received = 0, commands = 0;
 std::uint16_t buttons_seen = 0;
 
 int problems = 0;
@@ -44,7 +47,6 @@ const char* verdict(bool ok) {
 }
 
 void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, bool hardware, double seconds) {
-  const g1::MessageCounters& counters = robot.counters;
   const std::lock_guard<std::mutex> lock(mutex);
   const double rate = static_cast<double>(received) / seconds;
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
@@ -54,9 +56,9 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
        int{newest.mode_machine()}, int{g1::kModeMachine});
   line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
        int{newest.mode_pr()}, int{g1::kModePr});
-  line(verdict(counters.accepted > 0 && counters.rejected_total() == 0), "validity", "%u valid, %u rejected%s%s", counters.accepted,
-       counters.rejected_total(), counters.rejected_total() > 0 ? ", last reason: " : "",
-       counters.rejected_total() > 0 ? g1::to_string(robot.last_reject) : "");
+  line(verdict(rejected == 0), "validity", "%llu valid, %llu rejected%s%s",
+       static_cast<unsigned long long>(received - rejected), static_cast<unsigned long long>(rejected), rejected > 0 ? ", last reason: " : "",
+       rejected > 0 ? g1::to_string(robot.last_reject) : "");
   if (robot.received_ns == 0) return;  // nothing valid to look at
 
   const std::int64_t gap_ns = std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns);
@@ -65,7 +67,7 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
 
   int enabled = 0, hottest = 0, unused_active = 0;
   for (int slot = 0; slot < g1::kMotorSlots; ++slot) {
-    const auto& motor = newest.motor_state()[static_cast<std::size_t>(slot)];
+    const auto& motor = newest_valid.motor_state()[static_cast<std::size_t>(slot)];
     const auto joint = std::find(g1::kJointSlots.begin(), g1::kJointSlots.end(), slot);
     if (joint == g1::kJointSlots.end()) {
       unused_active += motor.mode() != 0 ? 1 : 0;
@@ -76,25 +78,27 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   // Information only: whether the motors report mode 1 before the first command of a program is not known.
   line("info", "motor slots", "%d of %d joints report mode 1, %d slots without a motor report a mode", enabled,
        g1::kJoints, unused_active);
+  const auto motor_of = [](int joint) {
+    return newest_valid.motor_state()[static_cast<std::size_t>(g1::kJointSlots[joint])];
+  };
+  const auto winding_temperature = [&](int joint) { return int{motor_of(joint).temperature()[1]}; };
   for (int i = 0; i < g1::kJoints; ++i) {
-    if (robot.state.motor_error[i] != 0) {
-      line(verdict(false), "motor status", "%s: 0x%x", g1::kJointNames[i], robot.state.motor_error[i]);
-    }
-    if (robot.state.winding_temp[i] > robot.state.winding_temp[hottest]) hottest = i;
+    const auto error = motor_of(i).motorstate();  // 0 = no error
+    if (error != 0) line(verdict(false), "motor status", "%s: 0x%x", g1::kJointNames[i], error);
+    if (winding_temperature(i) > winding_temperature(hottest)) hottest = i;
   }
-  line("info", "temperature", "hottest winding: %s, %d deg C", g1::kJointNames[hottest],
-       int{robot.state.winding_temp[hottest]});
+  line("info", "temperature", "hottest winding: %s, %d deg C", g1::kJointNames[hottest], winding_temperature(hottest));
 
   const auto gravity = g1::projected_gravity(robot.state.quaternion);
   line("info", "pelvis IMU", "tilt %.3f rad, gravity in the pelvis frame (%.2f, %.2f, %.2f), gyro (%.2f, %.2f, %.2f) rad/s",
        g1::tilt(robot.state.quaternion), gravity[0], gravity[1], gravity[2], robot.state.gyro[0], robot.state.gyro[1],
        robot.state.gyro[2]);
-  if (robot.torso.received_ns == 0) {
+  if (torso_received == 0) {
     line("info", "torso IMU", "no message (not used for control)");
   } else {
-    line("info", "torso IMU", "tilt %.3f rad", g1::tilt(robot.torso.quaternion));
+    line("info", "torso IMU", "tilt %.3f rad", g1::tilt(torso.quaternion()));
   }
-  const g1::Gamepad pad = g1::decode_gamepad(robot.state.remote);
+  const g1::Gamepad pad = g1::decode_gamepad(newest_valid.wireless_remote());
   line("info", "remote", "buttons seen 0x%04x%s, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen,
        robot.stop_chord ? ", L2 + B seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
 
@@ -126,6 +130,7 @@ int run(const std::string& network, int seconds) {
   // Never destroyed: a callback may still run when the program ends.
   auto& reader = *new g1::StateReader;
   auto& service = *new g1::MotionServiceMonitor;
+  auto& torso_imu = *new unitree::robot::ChannelSubscriber<ImuMsg>("rt/secondary_imu");
   auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
   auto& lowcmd = *new unitree::robot::ChannelSubscriber<unitree_hg::msg::dds_::LowCmd_>("rt/lowcmd");
   reader.start();
@@ -135,6 +140,17 @@ int run(const std::string& network, int seconds) {
     newest = *static_cast<const g1::LowStateMsg*>(message);
     buttons_seen = static_cast<std::uint16_t>(buttons_seen | g1::decode_gamepad(newest.wireless_remote()).buttons);
     ++received;
+    g1::RobotState state;
+    if (g1::decode(newest, state) == g1::Reject::None) {
+      newest_valid = newest;
+    } else {
+      ++rejected;
+    }
+  });
+  torso_imu.InitChannel([](const void* message) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    torso = *static_cast<const ImuMsg*>(message);
+    ++torso_received;
   });
   lowcmd.InitChannel([](const void*) {
     const std::lock_guard<std::mutex> lock(mutex);

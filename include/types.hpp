@@ -1,5 +1,6 @@
 // Data shared by all modules. Everything here is in joint space: 23 joints in the order of kJointNames.
 // SDK motor slots exist only in io.cpp and command_publisher.cpp.
+// Pelvis frame: x forward, y left, z up. Signs and zero positions of the joints are those of the SDK.
 #ifndef G1_TYPES_HPP
 #define G1_TYPES_HPP
 
@@ -8,7 +9,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 
 namespace g1 {
 
@@ -46,18 +46,12 @@ inline std::int64_t now_ns() {
       .count();
 }
 
-inline constexpr std::int64_t kNeverExpires = std::numeric_limits<std::int64_t>::max();
-
-// Measurements of one LowState message.
+// The part of one LowState message that the controller uses.
 struct RobotState {
-  std::uint32_t tick = 0;            // counter of the robot, 1 ms per count
   JointArray q{};                    // joint position [rad], measured
   JointArray dq{};                   // joint velocity [rad/s], measured
-  std::array<std::uint32_t, kJoints> motor_error{};  // motor status word, 0 = no error
-  std::array<std::int16_t, kJoints> winding_temp{};  // [deg C]
   std::array<float, 4> quaternion{};  // pelvis IMU (w, x, y, z), rotates pelvis vectors into the world frame
   std::array<float, 3> gyro{};        // pelvis angular velocity in the pelvis frame [rad/s]
-  std::array<std::uint8_t, 40> remote{};  // raw packet of the wireless remote, see gamepad.hpp
 };
 
 // Velocity command of the operator in the pelvis frame.
@@ -67,7 +61,9 @@ struct VelocityCommand {
   float wz = 0;  // turn rate, positive = left [rad/s]
 };
 
-// Gravity direction in the pelvis frame, (0, 0, -1) when upright. Quaternion (w, x, y, z) of any length > 0.
+// Gravity direction in the pelvis frame, (0, 0, -1) when upright: the third row of the rotation matrix, negated.
+// The policy sees this instead of the quaternion, because it does not depend on the heading.
+// The quaternion (w, x, y, z) may have any length > 0.
 inline std::array<double, 3> projected_gravity(const std::array<float, 4>& quaternion) {
   double w = quaternion[0], x = quaternion[1], y = quaternion[2], z = quaternion[3];
   const double norm = std::sqrt(w * w + x * x + y * y + z * z);

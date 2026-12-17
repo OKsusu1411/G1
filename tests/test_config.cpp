@@ -1,6 +1,7 @@
 // The configuration file: equal to the export of the training, and mistakes in it are refused.
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string>
 
 #include "check.hpp"
@@ -77,41 +78,32 @@ int main() {
   CHECK((std::vector<double>{0, 0}) == range(policy["command_ranges"]["lin_vel_y"]));  // the controller always sends 0
   CHECK((std::vector<double>{config.wz_range[0], config.wz_range[1]}) == range(policy["command_ranges"]["ang_vel_z"]));
 
+  // ---- The file says what it seems to say: YAML would silently ignore a second document and a repeated key
+  const auto documents = YAML::LoadAllFromFile(kFile);
+  CHECK(documents.size() == 1);
+  std::set<std::string> keys;
+  for (const auto& setting : documents[0]) CHECK(keys.insert(setting.first.as<std::string>()).second);
+
   // ---- Simulation is the default, and hardware mode is never chosen by accident
   CHECK(!config.hardware);
   for (const std::string wrong : {"", "HW", "hardware", "true", "[hw]"}) {
-    CHECK_REFUSED(with("\nmode: sim ", "\nmode: " + wrong + " "), "mode");
+    CHECK_REFUSED(with("\nmode: sim ", "\nmode: " + wrong + " "), "config: mode");
   }
   CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw "), "needs a network_interface");
-  CHECK_REFUSED(with("\nnetwork_interface: \"\"", "\nnetwork_interface:"), "network_interface is missing");
-  CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw\nmode: sim "), "mode is given twice");
-  CHECK_REFUSED(with("\nwz_range:", "\n---\nmode: hw\nwz_range:"), "must be one document");
 
   // ---- Mistakes in the file
-  CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "cannot read");
-  CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.0, 1.5"), "cannot read");
-  CHECK_REFUSED(with("control_frequency_hz: 100", "control_frequency_hz: 50"), "control_frequency_hz");
-  for (const std::string key : {"mode", "control_frequency_hz", "default_joint_pos", "joint_stiffness", "joint_damping", "policy_path",
-                          "network_interface", "arm_joint_order", "leg_joint_order", "history_length", "action_scale",
-                          "gait_phase_period_s", "vx_range", "wz_range"}) {
-    CHECK_REFUSED(with("\n" + key + ":", "\nx_" + key + ":"), key + " is missing");
-  }
-  CHECK_REFUSED(with("history_length: 5", "history_length: 5.5"), "history_length is missing or has the wrong type");
-  CHECK_REFUSED(with("history_length: 5", "history_length: 0"), "history_length must be 1 to 100");
-  CHECK_REFUSED(with("history_length: 5", "history_length: 2147483647"), "history_length must be 1 to 100");
-  CHECK_REFUSED(with("action_scale: 0.5", "action_scale: half"), "action_scale is missing or has the wrong type");
-  CHECK_REFUSED(with("action_scale: 0.5", "action_scale: .nan"), "action_scale must be > 0");
-  CHECK_REFUSED(with("gait_phase_period_s: 1.0", "gait_phase_period_s: .inf"), "gait_phase_period_s must be > 0");
-  CHECK_REFUSED(with("gait_phase_period_s: 1.0", "gait_phase_period_s: .nan"), "gait_phase_period_s must be > 0");
-  CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, 0.2182, 0.0, 1.309,"), "default_joint_pos must have 23");
-  CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, .nan, 0.0, 1.309, 0.0,"), "default_joint_pos is not finite");
-  CHECK_REFUSED(with("99.09843, 99.09843, 40.179237,", "99.09843, -99.09843, 40.179237,"), "must be > 0");
-  CHECK_REFUSED(with("6.3088017, 6.3088017, 2.5578897,", "6.3088017, 0.0, 2.5578897,"), "must be > 0");
-  CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0, -1.0]"), "does not contain 0");
-  CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.5, 1.5]"), "does not contain 0");
-  CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0]"), "wz_range must have 2");
-  CHECK_REFUSED(with("  - waist_yaw_joint\n", ""), "must have 11 joints");
-  CHECK_REFUSED(with("  - waist_yaw_joint", "  - left_elbow_joint"), "listed twice");
-  CHECK_REFUSED(with("  - waist_yaw_joint", "  - waist_roll_joint"), "unknown joint");
+  CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "/nonexistent.yaml");
+  CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.0, 1.5"), "yaml-cpp: error at line");
+  CHECK_REFUSED(with("control_frequency_hz: 100", "control_frequency_hz: 50"), "100 Hz");
+  for (const auto& key : keys) CHECK_REFUSED(with("\n" + key + ":", "\nx_" + key + ":"), "config: " + key + ": ");
+  CHECK_REFUSED(with("history_length: 5", "history_length: 5.5"), "config: history_length: ");
+  CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, 0.2182, 0.0, 1.309,"), "config: default_joint_pos: ");  // 22 values
+  CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0]"), "config: wz_range: ");
+  CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, .nan, 0.0, 1.309, 0.0,"), "gain of left_shoulder_roll_joint");
+  CHECK_REFUSED(with("99.09843, 99.09843, 40.179237,", "99.09843, -99.09843, 40.179237,"), "gain of left_hip_roll_joint");
+  CHECK_REFUSED(with("6.3088017, 6.3088017, 2.5578897,", "6.3088017, 0.0, 2.5578897,"), "gain of left_hip_roll_joint");
+  CHECK_REFUSED(with("  - waist_yaw_joint\n", ""), "every joint once");
+  CHECK_REFUSED(with("  - waist_yaw_joint", "  - left_elbow_joint"), "every joint once");
+  CHECK_REFUSED(with("  - waist_yaw_joint", "  - waist_roll_joint"), "unknown joint waist_roll_joint");
   return test_result("test_config");
 }

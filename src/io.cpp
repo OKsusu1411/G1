@@ -38,7 +38,7 @@ struct WireLowState {
   std::uint32_t reserve[4];
   std::uint32_t crc;
 };
-static_assert(sizeof(WireImu) == sizeof(ImuMsg));
+static_assert(sizeof(WireImu) == sizeof(unitree_hg::msg::dds_::IMUState_));
 static_assert(sizeof(WireMotorState) == sizeof(unitree_hg::msg::dds_::MotorState_));
 static_assert(sizeof(WireLowState) == sizeof(LowStateMsg));
 static_assert(offsetof(WireLowState, crc) == sizeof(WireLowState) - 4);
@@ -113,11 +113,12 @@ const char* to_string(Reject reason) {
     case Reject::Quaternion: return "quaternion norm";
     case Reject::ModeMachine: return "mode_machine is not 10";
     case Reject::ModePr: return "mode_pr is not 0";
-    case Reject::Count: break;
   }
   return "?";
 }
 
+// CRC first: the other checks mean nothing for a damaged message. Then the mode: with the slots of another machine type
+// or the A/B coordinates of the ankles, valid numbers would mean something else.
 Reject decode(const LowStateMsg& message, RobotState& state) {
   if (message.crc() != message_crc(message)) return Reject::Crc;
   if (message.mode_machine() != kModeMachine) return Reject::ModeMachine;
@@ -137,68 +138,49 @@ Reject decode(const LowStateMsg& message, RobotState& state) {
   const double norm = std::sqrt(norm_squared);
   if (!(norm >= 0.9 && norm <= 1.1)) return Reject::Quaternion;
 
-  state.tick = message.tick();
   for (int i = 0; i < kJoints; ++i) {
     const auto& motor = message.motor_state()[static_cast<std::size_t>(kJointSlots[i])];
     state.q[i] = motor.q();
     state.dq[i] = motor.dq();
-    state.motor_error[i] = motor.motorstate();
-    state.winding_temp[i] = motor.temperature()[1];
   }
   state.quaternion = imu.quaternion();
   state.gyro = imu.gyroscope();
-  state.remote = message.wireless_remote();
   return Reject::None;
 }
 
 void StateReader::start() {
-  state_subscriber_.InitChannel([this](const void* message) { receive(*static_cast<const LowStateMsg*>(message)); });
-  torso_subscriber_.InitChannel([this](const void* message) {
-    const auto& imu = *static_cast<const ImuMsg*>(message);
-    const std::lock_guard<std::mutex> lock(mutex_);
-    latest_.torso = {now_ns(), imu.quaternion()};
-  });
+  subscriber_.InitChannel([this](const void* message) { receive(*static_cast<const LowStateMsg*>(message)); });
 }
 
 void StateReader::receive(const LowStateMsg& message) {
   RobotState state;
-  const Reject result = decode(message, state);  // outside the lock
-  const bool stop_chord = result == Reject::None && is_stop_chord(decode_gamepad(state.remote));
+  const Reject result = decode(message, state);  // outside the lock: the control loop must not wait for it
 
   const std::lock_guard<std::mutex> lock(mutex_);
   if (result != Reject::None) {
-    ++latest_.counters.rejected[static_cast<std::size_t>(result)];
     latest_.last_reject = result;
     latest_.reject_streak = std::max(latest_.reject_streak, ++current_streak_);
     latest_.wrong_mode |= result == Reject::ModeMachine || result == Reject::ModePr;
     return;
   }
-  ++latest_.counters.accepted;
-  current_streak_ = 0;
   const std::int64_t now = now_ns();
-  if (latest_.received_ns != 0) {
-    latest_.longest_gap_ns = std::max(latest_.longest_gap_ns, now - latest_.received_ns);
-  }
+  if (latest_.received_ns != 0) latest_.longest_gap_ns = std::max(latest_.longest_gap_ns, now - latest_.received_ns);
   latest_.state = state;
   latest_.received_ns = now;
-  latest_.stop_chord |= stop_chord;
+  current_streak_ = 0;
+  stop_chord_held_ = is_stop_chord(decode_gamepad(message.wireless_remote()));
+  latest_.stop_chord |= stop_chord_held_;
 }
 
 StateSnapshot StateReader::read() {
   const std::lock_guard<std::mutex> lock(mutex_);
   StateSnapshot result = latest_;
-  result.stop_chord = result.stop_chord || is_stop_chord(decode_gamepad(latest_.state.remote));  // pressed, or held
+  result.stop_chord |= stop_chord_held_;    // pressed since the previous read, or still held
   latest_.reject_streak = current_streak_;  // a streak that is still running goes on
   latest_.longest_gap_ns = 0;
   latest_.wrong_mode = false;
   latest_.stop_chord = false;
   return result;
-}
-
-std::uint32_t MessageCounters::rejected_total() const {
-  std::uint32_t sum = 0;
-  for (std::uint32_t count : rejected) sum += count;
-  return sum;
 }
 
 }  // namespace g1

@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <exception>
 #include <iostream>
-#include <stdexcept>
 #include <vector>
 
 #include "config.hpp"
@@ -20,14 +19,16 @@ g1::OperatorInput* operator_input = nullptr;  // for the signal handler; set bef
 
 // Exit codes: 0 finished as requested, 1 error, 3 authority over the motors lost.
 int run() {
+  // 1. Everything that can fail without a robot: configuration, policy file, first (slow) inference.
   const g1::Config config = g1::load_config(G1_CONFIG_FILE);
   g1::OnnxRunner onnx(config);
-  // Input and controller are never destroyed, see controller.hpp.
+  // Input and controller are never destroyed: threads and SDK callbacks use them until the process is gone.
   auto& input = *new g1::OperatorInput(config);
   auto& controller = *new g1::Controller(
       config, [&onnx](const std::vector<float>& observation) { return onnx.run(observation); }, input);
-
   std::printf("g1_ctrl: policy %s\n", config.policy_path.c_str());
+
+  // 2. Open the network. The robot only after a person at the terminal has confirmed it.
   if (config.hardware) {
     std::printf("g1_ctrl: THIS CONTROLS THE ROBOT on interface %s, DDS domain %d.\n"
                 "The robot must be supported, and a stop that does not depend on this program must be in reach.\n"
@@ -43,30 +44,31 @@ int run() {
     g1::open_simulation_network();
   }
 
+  // 3. From here on Ctrl-C and a closed terminal mean: damping, then the end.
   operator_input = &input;
   for (int signal : {SIGINT, SIGTERM, SIGHUP}) {
-    std::signal(signal, [](int) { operator_input->request_exit(); });  // damping, then the end
+    std::signal(signal, [](int) { operator_input->request_exit(); });
   }
   std::signal(SIGPIPE, SIG_IGN);  // a closed terminal must not kill a controller that holds the robot
 
+  // 4. Control until exit or loss of authority. It starts in Idle and sends nothing before the arm key.
   std::printf("g1_ctrl: %s mode, IDLE: nothing is sent before the arm key\n%s\n",
-              config.hardware ? "HARDWARE" : "simulation", g1::OperatorInput::help());
+              config.hardware ? "HARDWARE" : "simulation", g1::kKeyHelp);
   std::fflush(stdout);
   controller.start();
   input.start_keyboard();
   controller.run();
-  input.stop_keyboard();
+
+  input.restore_terminal();
   std::printf("%s", controller.report().c_str());
   return controller.lost_authority() ? 3 : 0;
 }
 
 }  // namespace
 
-int main(int argc, char**) {
+int main() {
   int exit_code = 1;
   try {
-    // An old command line such as "--mode sim" must not start whatever mode the file has.
-    if (argc > 1) throw std::runtime_error("takes no arguments; the settings are in " G1_CONFIG_FILE);
     exit_code = run();
   } catch (const std::exception& error) {
     std::fprintf(stderr, "g1_ctrl: %s\n", error.what());

@@ -14,6 +14,7 @@
 #define G1_FSM_HPP
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ namespace g1 {
 enum class Mode { Idle, Passive, FixStand, RL, Silent };
 const char* to_string(Mode mode);
 
+inline constexpr std::int64_t kNeverExpires = std::numeric_limits<std::int64_t>::max();
+
 // Everything a decision depends on. The control loop fills it twice per cycle.
 struct FsmInput {
   std::int64_t now_ns = 0;  // taken after everything else, so that no age is negative
@@ -35,7 +38,7 @@ struct FsmInput {
   std::int64_t last_foreign_ns = 0;  // last LowCmd of another program; 0 = never
   AuthorityStatus authority;         // hardware only
   Requests requests;
-  std::string policy_error;  // second read only: the policy step of this cycle failed
+  std::string policy_error;  // second check only: why the policy step of this cycle failed
 };
 
 class Fsm {
@@ -46,8 +49,7 @@ class Fsm {
   void update(const FsmInput& input);
 
   // Second decision, after the policy step and directly before sending: the same faults on newer inputs, and whether
-  // the result of the policy step is still fresh. It never activates anything. If the cycle has just armed, any fault
-  // takes the arming back before a single command was sent.
+  // the target of the policy is still fresh. It never activates anything.
   void recheck(const FsmInput& input);
 
   // Tells the state machine that the command of this cycle was sent.
@@ -55,26 +57,25 @@ class Fsm {
 
   Mode mode() const { return mode_; }
   bool publishing() const { return mode_ == Mode::Passive || mode_ == Mode::FixStand || mode_ == Mode::RL; }
-  bool finished() const { return finished_; }           // end the control loop
+  bool finished() const { return finished_; }  // end the control loop
   bool lost_authority() const { return lost_authority_; }
-  bool entered_rl() const { return entered_rl_; }       // RL began in this cycle: reset the policy
   // The last recheck() is valid until this time. A command that is not sent by then needs another one.
   std::int64_t decision_expires_ns() const { return decision_expires_ns_; }
 
   // The command of the current mode. `q_target` is used in RL only.
   JointCommand command(std::int64_t now_ns, const JointArray& q_target) const;
 
-  // Transitions and refusals since the last call, as text.
+  // Transitions and refusals since the last call, as text for the operator.
   std::vector<std::string> take_events();
 
  private:
-  enum class Fault { None, AuthorityLost, Exit, BadState, PolicyError, Tilted, Stop };
-  struct Finding {
-    Fault fault = Fault::None;
+  enum class Reaction { None, Damp, Exit, Silence };
+  struct Fault {
+    Reaction reaction = Reaction::None;
     std::string reason;
   };
-  Finding first_fault(const FsmInput& input) const;  // in the order of the enum
-  void react(const Finding& finding, std::int64_t now_ns);
+  Fault first_fault(const FsmInput& input) const;
+  void react(const Fault& fault, std::int64_t now_ns);
   void operator_requests(const FsmInput& input);
   void try_to_arm(const FsmInput& input);
 
@@ -88,13 +89,12 @@ class Fsm {
 
   Mode mode_ = Mode::Idle;
   bool finished_ = false, exiting_ = false, lost_authority_ = false;
-  bool armed_now_ = false;   // this cycle left Idle and has not been confirmed by recheck()
-  bool entered_rl_ = false;  // this cycle entered RL
+  bool armed_now_ = false;              // this cycle left Idle and has not sent anything yet
   bool first_command_pending_ = false;  // RL was entered, but none of its commands has been sent yet
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
   std::int64_t foreign_at_arming_ns_ = 0, not_released_at_arming_ns_ = 0;
+  std::int64_t command_state_ns_ = 0;  // reception time of the LowState from which this cycle computes its target
   std::int64_t decision_expires_ns_ = 0;
-  std::int64_t command_state_ns_ = 0;  // reception time of the LowState used by the policy step of this cycle
   JointArray fixstand_start_q_{};
   std::vector<std::string> events_;
 };

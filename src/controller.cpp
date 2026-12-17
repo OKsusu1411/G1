@@ -6,28 +6,21 @@
 #include <unistd.h>
 
 #include <chrono>
-#include <cstdio>
 #include <exception>
 #include <stdexcept>
 #include <thread>
 #include <utility>
 
 namespace g1 {
-namespace {
-
-// A line that cannot be written at once is lost.
-void print_line(int console, const std::string& text) {
-  const std::string line = "g1_ctrl: " + text.substr(0, 1000) + "\n";
-  [[maybe_unused]] const ssize_t written = write(console, line.data(), line.size());
-}
-
-}  // namespace
 
 int open_console(bool hardware) {
   struct stat output {};
-  const bool known = fstat(STDOUT_FILENO, &output) == 0;
-  const bool pseudo_terminal = known && S_ISCHR(output.st_mode) && major(output.st_rdev) >= 136 && major(output.st_rdev) <= 143;
-  if (pseudo_terminal || (known && S_ISFIFO(output.st_mode))) {
+  fstat(STDOUT_FILENO, &output);
+  constexpr unsigned kFirstPseudoTerminal = 136, kLastPseudoTerminal = 143;  // Linux device numbers of /dev/pts/*
+  const unsigned device = major(output.st_rdev);
+  const bool pseudo_terminal =
+      S_ISCHR(output.st_mode) && device >= kFirstPseudoTerminal && device <= kLastPseudoTerminal;
+  if (pseudo_terminal || S_ISFIFO(output.st_mode)) {
     const int console = open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY);
     if (console >= 0) return console;
   }
@@ -36,7 +29,11 @@ int open_console(bool hardware) {
 }
 
 Controller::Controller(const Config& config, Policy::Inference inference, OperatorInput& input)
-    : config_(config), input_(input), console_(open_console(config.hardware)), fsm_(config), policy_(config, std::move(inference)) {}
+    : config_(config),
+      input_(input),
+      console_(open_console(config.hardware)),
+      fsm_(config),
+      policy_(config, std::move(inference)) {}
 
 void Controller::start() {
   reader_.start();
@@ -46,11 +43,15 @@ void Controller::start() {
 
 void Controller::run() {
   using Clock = std::chrono::steady_clock;
-  const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / config_.control_frequency_hz));
+  const std::chrono::duration<double> period_s(1 / config_.control_frequency_hz);
+  const auto period = std::chrono::duration_cast<Clock::duration>(period_s);
   auto deadline = Clock::now();
   while (!fsm_.finished()) {
     deadline += period;
     run_cycle();
+    ++cycles_;
+
+    // 6. Wait for the next cycle.
     const auto now = Clock::now();
     if (now > deadline) {
       ++deadline_misses_;
@@ -61,83 +62,83 @@ void Controller::run() {
   }
 }
 
-// One cycle. The command is computed from the state read in this very cycle. Because the policy step takes time, the
-// safety conditions are read and checked a second time directly before the command leaves.
+// One cycle. The command is computed from the state read in this very cycle: no buffer between policy and robot.
 void Controller::run_cycle() {
-  ++cycles_;
+  // 1. Read robot state and operator input.
+  FsmInput input = read_inputs();
+  input.requests = input_.take_requests();
 
-  // 1. Read the newest state and the requests of the operator. 2. Let the state machine decide.
-  const FsmInput input = read_inputs(Read::First);
-  std::uint32_t tick = input.robot.state.tick;
+  // 2. Update the state machine: faults first, then the operator's requests.
   fsm_.update(input);
 
-  // 3. RL only: observation -> inference -> joint target.
-  JointArray q_target{};
-  std::string policy_error;
-  const bool policy_step = fsm_.mode() == Mode::RL;
-  if (policy_step) {
-    if (fsm_.entered_rl()) policy_.reset();
-    try {
-      q_target = policy_.step(input.robot.state, input_.velocity()).q_target;
-    } catch (const std::exception& error) {
-      policy_error = error.what();
-    } catch (...) {
-      policy_error = "unknown exception";
-    }
+  // 3. Run the policy if it is in control. Outside RL its memory is kept empty, as at the start of a training episode.
+  PolicyResult policy;
+  if (fsm_.mode() == Mode::RL) {
+    policy = run_policy(input.robot.state);
+  } else {
+    policy_.reset();
   }
 
-  // 4. Check again with the newest inputs, then 5. send. Idle and Silent send nothing.
-  // If this thread was held up between 4 and 5, the publisher finds that the check no longer holds: check once more.
-  // The state machine then sees what has changed and chooses damping or silence.
-  SendResult result = SendResult::NotValid;
-  for (int attempt = 0; attempt < 2 && result == SendResult::NotValid && fsm_.publishing(); ++attempt) {
-    FsmInput newest = read_inputs(Read::Second);
-    newest.policy_error = policy_error;
-    tick = newest.robot.state.tick;
+  // 4. + 5. Check again, generate the motor command and publish it. Idle and Silent send nothing.
+  if (fsm_.publishing()) check_and_send(policy);
+
+  print_messages();
+}
+
+FsmInput Controller::read_inputs() {
+  FsmInput input;
+  input.robot = reader_.read();
+  input.last_foreign_ns = publisher_.last_foreign_ns();
+  if (config_.hardware) input.authority = motion_service_.latest();
+  input.now_ns = now_ns();  // last: waiting for any of the above counts as age
+  return input;
+}
+
+Controller::PolicyResult Controller::run_policy(const RobotState& state) {
+  PolicyResult result;
+  try {
+    result.q_target = policy_.step(state, input_.velocity());
+  } catch (const std::exception& error) {  // must not end the program: the state machine answers with damping
+    result.error = error.what();
+  }
+  return result;
+}
+
+// The inference takes time, so the world can have changed since the first check: look again directly before sending.
+void Controller::check_and_send(const PolicyResult& policy) {
+  // Normally one pass. If the thread was held up between check and write, the publisher refuses the outdated command;
+  // the second pass then lets the state machine see what has changed, so that damping is sent instead.
+  for (int pass = 0; pass < 2; ++pass) {
+    FsmInput newest = read_inputs();
+    newest.requests = input_.take_stop(newest.robot.stop_chord);
+    newest.policy_error = policy.error;
     fsm_.recheck(newest);
-    if (!fsm_.publishing()) break;
+    if (!fsm_.publishing()) return;
+
     const auto still_valid = [&] {
       const bool same_answer =
           !config_.hardware || motion_service_.last_not_released_ns() == newest.authority.last_not_released_ns;
       return same_answer && now_ns() <= fsm_.decision_expires_ns();
     };
-    result = publisher_.publish(fsm_.command(newest.now_ns, q_target), newest.last_foreign_ns, still_valid);
-  }
-  // After ForeignCommand nothing was sent, and the next cycle goes to Silent. After Failed nothing can be done here;
-  // the next cycle sends a new command.
-  if (result == SendResult::Sent) fsm_.command_sent();
-  if (result == SendResult::Failed) ++write_errors_;
-  if (policy_step && !(result == SendResult::Sent && fsm_.mode() == Mode::RL)) ++discarded_targets_;
-
-  // 6. Tell the operator what has changed.
-  for (const auto& event : fsm_.take_events()) {
-    char at[80];
-    std::snprintf(at, sizeof at, " [t %.4f s, LowState tick %lld]", static_cast<double>(now_ns()) * 1e-9,
-                  input.robot.received_ns != 0 ? static_cast<long long>(tick) : -1LL);
-    print_line(console_, event + at);
-  }
-  if (const std::string text = input_.take_message(); !text.empty()) print_line(console_, text);
-  if (!receiving_reported_ && input.robot.received_ns != 0) {
-    receiving_reported_ = true;
-    print_line(console_, "receiving LowState");
+    const JointCommand command = fsm_.command(newest.now_ns, policy.q_target);
+    const SendResult result = publisher_.publish(command, newest.last_foreign_ns, still_valid);
+    if (result == SendResult::Sent) fsm_.command_sent();
+    if (result == SendResult::Failed) ++write_errors_;  // the next cycle sends a new command
+    if (result != SendResult::NotValid) return;         // a foreign command is seen by the next cycle: Silent
   }
 }
 
-FsmInput Controller::read_inputs(Read read) {
-  FsmInput input;
-  input.robot = reader_.read();
-  input.last_foreign_ns = publisher_.last_foreign_ns();
-  if (config_.hardware) input.authority = motion_service_.latest();
-  input.requests = read == Read::First ? input_.take_requests() : input_.take_stop(input.robot.stop_chord);
-  input.now_ns = now_ns();  // last: waiting for any of the above counts as age
-  return input;
+void Controller::print_messages() {
+  auto messages = fsm_.take_events();
+  if (const std::string text = input_.take_message(); !text.empty()) messages.push_back(text);
+  for (const auto& message : messages) {
+    const std::string line = "g1_ctrl: " + message + "\n";
+    [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());  // lost if nobody reads
+  }
 }
 
-std::string Controller::report() {
-  const MessageCounters counters = reader_.read().counters;
+std::string Controller::report() const {
   return "cycles " + std::to_string(cycles_) + ", deadline misses " + std::to_string(deadline_misses_) +
-         ", policy targets not sent " + std::to_string(discarded_targets_) + "\nLowState accepted " +
-         std::to_string(counters.accepted) + ", rejected " + std::to_string(counters.rejected_total()) +
          ", write errors " + std::to_string(write_errors_) + "\n";
 }
 
