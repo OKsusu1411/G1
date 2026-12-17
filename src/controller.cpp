@@ -103,13 +103,14 @@ FsmInput Controller::collect(const StateSnapshot& robot, const Requests& request
   FsmInput input;
   input.robot = robot;
   input.requests = requests;
-  input.last_foreign_ns = publisher_.last_foreign_ns();
   if (config_.hardware) input.authority = motion_service_.latest();
+  input.last_foreign_ns = publisher_.last_foreign_ns();  // late, because a foreign command can come at any moment
   input.now_ns = now_ns();  // last: waiting for any of the above counts as age
   return input;
 }
 
-// Every failure ends here, whatever its cause: the mode becomes Passive, and this cycle already sends damping.
+// Every error of ONNX Runtime and every unusable target ends here: the mode becomes Passive, so that this cycle already
+// sends damping.
 JointArray Controller::run_policy(const RobotState& state) {
   try {
     return policy_.step(state, input_.velocity());

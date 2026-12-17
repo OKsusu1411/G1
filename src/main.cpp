@@ -53,10 +53,10 @@ int run() {
   std::signal(SIGPIPE, SIG_IGN);  // a closed terminal must not kill a controller that holds the robot
 
   // 4. Start checks. They throw if this program must not command the motors; then nothing has been sent.
+  input.start_keyboard();  // before the checks: a stop or exit typed meanwhile prevents the start
   std::printf("g1_ctrl: %s mode, start checks for 2 s, nothing is sent yet\n",
               config.hardware ? "HARDWARE" : "simulation");
   std::fflush(stdout);
-  input.start_keyboard();  // before the checks: a stop or exit typed meanwhile prevents the start
   controller.start();
 
   // 5. Control until exit or loss of authority, beginning with damping in Passive.
@@ -64,6 +64,7 @@ int run() {
   std::fflush(stdout);
   controller.run();
 
+  input.restore_terminal();
   std::printf("%s", controller.report().c_str());
   return controller.lost_authority() ? 3 : 0;
 }
@@ -75,8 +76,8 @@ int main() {
   try {
     exit_code = run();
   } catch (const std::exception& error) {
+    if (operator_input != nullptr) operator_input->restore_terminal();
     std::fprintf(stderr, "g1_ctrl: %s\n", error.what());
   }
-  if (operator_input != nullptr) operator_input->restore_terminal();
   g1::finish_process(exit_code);
 }
