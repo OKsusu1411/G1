@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -40,6 +41,7 @@ inline void require(bool ok, const std::string& what) {
 template <class T>
 T load_setting(const YAML::Node& file, const std::string& key) {
   try {
+    if (file[key].IsNull()) throw YAML::Exception(file[key].Mark(), "no value");  // would be the string "null"
     return file[key].as<T>();
   } catch (const YAML::Exception&) {
     throw std::runtime_error("config: " + key + " is missing or has the wrong type");
@@ -63,6 +65,13 @@ inline Config load_config(const std::string& path) {
   } catch (const YAML::Exception& error) {
     throw std::runtime_error("config: cannot read " + path + ": " + error.what());
   }
+  require(file.IsMap(), path + " is not a list of settings");
+  std::set<std::string> keys;
+  for (const auto& setting : file) {
+    const auto key = setting.first.as<std::string>();
+    require(keys.insert(key).second, key + " is given twice");  // otherwise the first one would silently win
+  }
+
   Config config;
   const auto mode = load_setting<std::string>(file, "mode");
   require(mode == "sim" || mode == "hw", "mode must be sim or hw");

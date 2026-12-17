@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 #include <vector>
 
 #include "config.hpp"
@@ -61,9 +62,11 @@ int run() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char**) {
   int exit_code = 1;
   try {
+    // An old command line such as "--mode sim" must not start whatever mode the file has.
+    if (argc > 1) throw std::runtime_error("takes no arguments; the settings are in " G1_CONFIG_FILE);
     exit_code = run();
   } catch (const std::exception& error) {
     std::fprintf(stderr, "g1_ctrl: %s\n", error.what());

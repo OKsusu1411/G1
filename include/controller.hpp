@@ -32,6 +32,7 @@ class Controller {
 
   const Config config_;
   OperatorInput& input_;
+  const int console_;  // file descriptor for messages; never blocks
 
   StateReader reader_;
   CommandPublisher publisher_;

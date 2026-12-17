@@ -1,5 +1,6 @@
 // The configuration file: equal to the export of the training, and mistakes in it are refused.
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "check.hpp"
@@ -46,8 +47,12 @@ int main() {
   const YAML::Node actuator = training["actuator"];  // arrays in the joint order of the training environment
   const auto order = list(training["joints"]["articulation_names"]);
   CHECK(order.size() == g1::kJointNames.size());
+  for (const char* array : {"default_joint_pos", "stiffness", "damping", "pos_limits", "effort_limit"}) {
+    CHECK(actuator[array].size() == order.size());
+  }
   for (int i = 0; i < g1::kJoints; ++i) {
     const std::string joint = g1::kJointNames[i];
+    CHECK(std::count(order.begin(), order.end(), joint) == 1);
     const auto k = static_cast<std::size_t>(std::find(order.begin(), order.end(), joint) - order.begin());
     const auto limits = range(actuator["pos_limits"][k]);
     const bool same = config.default_joint_pos[i] == actuator["default_joint_pos"][k].as<float>() &&
@@ -55,7 +60,8 @@ int main() {
                       config.joint_damping[i] == actuator["damping"][k].as<float>();
     if (!same) std::printf("%s differs from the training\n", joint.c_str());
     CHECK(same);
-    CHECK(limits.size() == 2 && config.default_joint_pos[i] >= limits[0] && config.default_joint_pos[i] <= limits[1]);
+    CHECK(limits.size() == 2 && std::isfinite(limits[0]) && std::isfinite(limits[1]));
+    CHECK(config.default_joint_pos[i] >= limits[0] && config.default_joint_pos[i] <= limits[1]);
     // Machine type 10. The policies for type 4 have the weaker hip pitch gear with 88 N m.
     if (joint.find("hip_pitch") != std::string::npos) CHECK(actuator["effort_limit"][k].as<double>() == 139);
   }
@@ -76,6 +82,8 @@ int main() {
     CHECK_REFUSED(with("\nmode: sim ", "\nmode: " + wrong + " "), "mode");
   }
   CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw "), "needs a network_interface");
+  CHECK_REFUSED(with("\nnetwork_interface: \"\"", "\nnetwork_interface:"), "network_interface is missing");
+  CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw\nmode: sim "), "mode is given twice");
 
   // ---- Mistakes in the file
   CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "cannot read");

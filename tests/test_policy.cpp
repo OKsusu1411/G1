@@ -68,11 +68,13 @@ int main() {
 
   // ---- The policy file
   need_file(config.policy_path);
-  {  // it is the one of the training export
-    FILE* pipe = popen(("sha256sum '" + config.policy_path + "'").c_str(), "r");
+  const std::string network = read_file(config.policy_path);
+  {  // it is the one of the training export; hashed as a copy, because its own path may not be safe in a shell
+    const std::string copy = write_file("g1_test_policy.onnx", network);
+    FILE* pipe = popen(("sha256sum < '" + copy + "'").c_str(), "r");
     char hash[65] = "";
-    CHECK(std::fgets(hash, sizeof hash, pipe) != nullptr);
-    pclose(pipe);
+    CHECK(pipe != nullptr && std::fgets(hash, sizeof hash, pipe) != nullptr && pclose(pipe) == 0);
+    CHECK(std::string(hash).size() == 64);
     CHECK(YAML::LoadFile(TRAINING_EXPORT)["onnx"]["sha256"].as<std::string>() == hash);
   }
   odd = config;
@@ -82,7 +84,6 @@ int main() {
   odd.history_length = 4;
   CHECK_REFUSED(OnnxRunner(odd), "shape of input");
   // Files that are not the expected network: damaged, or the same network with another tensor name.
-  const std::string network = read_file(config.policy_path);
   odd = config;
   odd.policy_path = write_file("g1_test_policy.onnx", network.substr(0, network.size() / 2));
   CHECK_REFUSED(OnnxRunner(odd), "");

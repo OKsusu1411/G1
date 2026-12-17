@@ -1,27 +1,31 @@
 #include "controller.hpp"
 
 #include <fcntl.h>
-#include <poll.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <chrono>
 #include <cstdio>
 #include <exception>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
 namespace g1 {
 namespace {
 
-// Prints one line without ever waiting for the terminal: a line that it does not take at once is lost. The terminal
-// is opened a second time for this, because O_NONBLOCK on standard output would also change it for the shell.
-void print_line(const std::string& text) {
-  static const int console = [] {
-    const int terminal = isatty(STDOUT_FILENO) != 0 ? open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY) : -1;
-    return terminal >= 0 ? terminal : STDOUT_FILENO;
-  }();
-  pollfd ready{console, POLLOUT, 0};
-  if (poll(&ready, 1, 0) != 1 || (ready.revents & POLLOUT) == 0) return;
+// Where the control loop prints: a terminal or a pipe is opened a second time without blocking, so that a write never
+// waits for a reader. (O_NONBLOCK on standard output itself would also change it for the shell.) A file has no reader.
+int open_console() {
+  struct stat output {};
+  if (fstat(STDOUT_FILENO, &output) == 0 && S_ISREG(output.st_mode)) return STDOUT_FILENO;
+  const int console = open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY);
+  if (console < 0) throw std::runtime_error("standard output must be a terminal, a pipe or a file");
+  return console;
+}
+
+// A line that cannot be written at once is lost.
+void print_line(int console, const std::string& text) {
   const std::string line = "g1_ctrl: " + text.substr(0, 1000) + "\n";
   [[maybe_unused]] const ssize_t written = write(console, line.data(), line.size());
 }
@@ -29,7 +33,7 @@ void print_line(const std::string& text) {
 }  // namespace
 
 Controller::Controller(const Config& config, Policy::Inference inference, OperatorInput& input)
-    : config_(config), input_(input), fsm_(config), policy_(config, std::move(inference)) {}
+    : config_(config), input_(input), console_(open_console()), fsm_(config), policy_(config, std::move(inference)) {}
 
 void Controller::start() {
   reader_.start();
@@ -107,12 +111,12 @@ void Controller::run_cycle() {
     char at[80];
     std::snprintf(at, sizeof at, " [t %.4f s, LowState tick %lld]", static_cast<double>(now_ns()) * 1e-9,
                   input.robot.received_ns != 0 ? static_cast<long long>(tick) : -1LL);
-    print_line(event + at);
+    print_line(console_, event + at);
   }
-  if (const std::string text = input_.take_message(); !text.empty()) print_line(text);
+  if (const std::string text = input_.take_message(); !text.empty()) print_line(console_, text);
   if (!receiving_reported_ && input.robot.received_ns != 0) {
     receiving_reported_ = true;
-    print_line("receiving LowState");
+    print_line(console_, "receiving LowState");
   }
 }
 

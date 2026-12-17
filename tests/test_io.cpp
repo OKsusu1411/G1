@@ -157,20 +157,24 @@ int main() {
   auto& publisher = *new CommandPublisher;  // never destroyed, see command_publisher.hpp
   publisher.start();
   auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(kLowCmdTopic);
-  static std::atomic<int> written{0};
-  monitor.InitChannel([](const void*) { ++written; });
+  constexpr float kMustNotBeSent = 77;
+  static std::atomic<float> newest{0};
+  static std::atomic<bool> wrong_one_sent{false};
+  monitor.InitChannel([](const void* data) {
+    newest = static_cast<const LowCmdMsg*>(data)->motor_cmd()[static_cast<std::size_t>(kJointSlots[0])].q();
+    if (newest == kMustNotBeSent) wrong_one_sent = true;
+  });
   wait_ms(100);
   CHECK(publisher.publish(command, 0, valid) == SendResult::Sent);
   wait_ms(50);
-  CHECK(written == 1);
+  CHECK(newest == command.q[0]);
   publisher.receive(sent);
   CHECK(publisher.last_foreign_ns() == 0);
 
   JointCommand late = command;
-  late.q[0] = 9;
+  late.q[0] = kMustNotBeSent;
   CHECK(publisher.publish(late, 0, [] { return false; }) == SendResult::NotValid);
-  wait_ms(50);
-  CHECK(written == 1);
+  late.q[0] = 9;
   CHECK(publisher.publish(late, 0, valid) == SendResult::Sent);
   for (int i = 0; i < 12; ++i) {
     late.q[0] = static_cast<float>(20 + i);
@@ -181,11 +185,11 @@ int main() {
   publisher.receive(sent);  // the 14th newest message: too old to be ours
   const std::int64_t foreign = publisher.last_foreign_ns();
   CHECK(foreign != 0);
-  const int before = written;
-  CHECK(publisher.publish(command, 0, valid) == SendResult::ForeignCommand);  // decided before the foreign command came
-  wait_ms(50);
-  CHECK(written == before);
+  late.q[0] = kMustNotBeSent;
+  CHECK(publisher.publish(late, 0, valid) == SendResult::ForeignCommand);  // decided before the foreign command came
   CHECK(publisher.publish(command, foreign, valid) == SendResult::Sent);
+  wait_ms(100);
+  CHECK(newest == command.q[0] && !wrong_one_sent);  // the last one has arrived, so nothing is still on the way
 
   std::printf("test_io: %d checks, %d failures\n", g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);
