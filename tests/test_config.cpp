@@ -122,5 +122,9 @@ int main() {
   CHECK(g1::differences_from_training(odd, changed).size() == 1 && reported(odd, changed, "outside the position limits"));
   changed["actuator"]["pos_limits"][0] = YAML::Load("[-.inf, .inf]");
   CHECK(reported(odd, changed, "outside the position limits"));
+  changed["actuator"]["pos_limits"][0] = YAML::Load("[-3, 3, .inf]");
+  CHECK_REFUSED(g1::differences_from_training(odd, changed), "2 entries");
+  changed["actuator"]["pos_limits"][0] = YAML::Load("{0: -3, 1: 3}");
+  CHECK_REFUSED(g1::differences_from_training(odd, changed), "cannot be used");
   return test_result("test_config");
 }

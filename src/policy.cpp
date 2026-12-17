@@ -93,7 +93,9 @@ std::vector<std::string> differences_from_training(const Config& config, const Y
   };
   const auto list = [](const YAML::Node& node) { return node.as<std::vector<std::string>>(); };
   const auto range = [](const YAML::Node& node) {
-    return std::array<double, 2>{node[0].as<double>(), node[1].as<double>()};
+    const auto values = node.as<std::vector<double>>();
+    if (values.size() != 2) throw std::runtime_error("training export: a range does not have 2 entries");
+    return std::array<double, 2>{values[0], values[1]};
   };
   try {
     compare("control_frequency_hz", 1 / config.control_frequency_hz, training["timing"]["step_dt"].as<double>());
