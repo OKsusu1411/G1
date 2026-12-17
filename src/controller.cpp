@@ -45,11 +45,14 @@ void Controller::start() {
   if (config_.hardware) motion_service_.start();
 
   // Long enough to hear the robot, the motion service and any other program that commands the motors. What LowState
-  // looked like while the connection was being made does not count; the last 0.5 s must be free of faults.
+  // looked like while the connection was being made does not count; the last 0.5 s must be free of faults. A stop or
+  // exit counts during the whole time.
   std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-  reader_.read();
+  const StateSnapshot connecting = reader_.read();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
-  const StateSnapshot robot = reader_.read();
+  StateSnapshot robot = reader_.read();
+  robot.stop_pressed |= connecting.stop_pressed;
+  robot.exit_pressed |= connecting.exit_pressed;
   previous_gamepad_ = robot.gamepad;  // a button pressed during the checks does not activate anything afterwards
   fsm_.start(collect(robot));
 }

@@ -212,6 +212,16 @@ void start_checks(World& world) {
   world.hold({Button::Select});
   refused("exit requested");
   world.hold({});
+  const auto refused_after_short_press = [&](std::initializer_list<Button> buttons, const std::string& reason) {
+    std::thread early([&] {  // over long before the checks end
+      wait_ms(1000);
+      world.press(buttons);
+    });
+    refused(reason);
+    early.join();
+  };
+  refused_after_short_press({Button::L2, Button::B}, "stop is pressed");
+  refused_after_short_press({Button::Select}, "exit requested");
   std::thread signal([&] {
     wait_ms(1000);
     world.controller->request_exit();  // Ctrl-C while the checks are running
