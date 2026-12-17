@@ -9,23 +9,22 @@
 
 #include "config.hpp"
 #include "controller.hpp"
+#include "gamepad.hpp"
 #include "io.hpp"
-#include "operator_input.hpp"
 #include "policy.hpp"
 
 namespace {
 
-g1::OperatorInput* operator_input = nullptr;  // for the signal handler; set before the handler is installed
+g1::Controller* running_controller = nullptr;  // for the signal handler; set before the handler is installed
 
 // Exit codes: 0 finished as requested, 1 error, 3 authority over the motors lost.
 int run() {
   // 1. Everything that can fail without a robot: configuration, policy file, first (slow) inference.
   const g1::Config config = g1::load_config(G1_CONFIG_FILE);
   g1::OnnxRunner onnx(config);
-  // Input and controller are never destroyed: threads and SDK callbacks use them until the process is gone.
-  auto& input = *new g1::OperatorInput(config);
+  // The controller is never destroyed: SDK callbacks use it until the process is gone.
   auto& controller = *new g1::Controller(
-      config, [&onnx](const std::vector<float>& observation) { return onnx.run(observation); }, input);
+      config, [&onnx](const std::vector<float>& observation) { return onnx.run(observation); });
   std::printf("g1_ctrl: policy %s\n", config.policy_path.c_str());
 
   // 2. Open the network. The robot only after a person at the terminal has confirmed it.
@@ -46,25 +45,23 @@ int run() {
   }
 
   // 3. From here on Ctrl-C and a closed terminal end the program in order: with damping once it controls the motors.
-  operator_input = &input;
+  running_controller = &controller;
   for (int signal : {SIGINT, SIGTERM, SIGHUP}) {
-    std::signal(signal, [](int) { operator_input->request_exit(); });
+    std::signal(signal, [](int) { running_controller->request_exit(); });
   }
   std::signal(SIGPIPE, SIG_IGN);  // a closed terminal must not kill a controller that holds the robot
 
   // 4. Start checks. They throw if this program must not command the motors; then nothing has been sent.
-  input.start_keyboard();  // before the checks: a stop or exit typed meanwhile prevents the start
   std::printf("g1_ctrl: %s mode, start checks for 2 s, nothing is sent yet\n",
               config.hardware ? "HARDWARE" : "simulation");
   std::fflush(stdout);
   controller.start();
 
   // 5. Control until exit or loss of authority, beginning with damping in Passive.
-  std::printf("%s\n", g1::kKeyHelp);
+  std::printf("%s\n", g1::kGamepadHelp);
   std::fflush(stdout);
   controller.run();
 
-  input.restore_terminal();
   std::printf("%s", controller.report().c_str());
   return controller.lost_authority() ? 3 : 0;
 }
@@ -76,7 +73,6 @@ int main() {
   try {
     exit_code = run();
   } catch (const std::exception& error) {
-    if (operator_input != nullptr) operator_input->restore_terminal();
     std::fprintf(stderr, "g1_ctrl: %s\n", error.what());
   }
   g1::finish_process(exit_code);

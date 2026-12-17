@@ -1,4 +1,5 @@
-// Wireless remote of the G1: the 40-byte packet inside LowState.
+// The operator's input: the wireless remote of the G1, a 40-byte packet inside every LowState message. The simulator
+// fills in the same packet, so there is only one input path.
 // Layout from unitree_sdk2 example/g1/low_level/gamepad.hpp (BSD-3-Clause, (c) Unitree Robotics), see THIRD_PARTY.md:
 //   bytes 0-1 header, 2-3 buttons (one bit each, little endian), then five little-endian floats: lx, rx, ry, l2, ly.
 // The Unitree phone app does not use this packet: its sticks and buttons do not appear here.
@@ -7,9 +8,14 @@
 
 #include <array>
 #include <cstdint>
-#include <cstring>
+
+#include "types.hpp"
 
 namespace g1 {
+
+inline constexpr const char* kGamepadHelp =
+    "gamepad: L2 + Up FixStand | R1 + X RL | L2 + B stop (Passive) | Select exit\n"
+    "         left stick forward: vx | right stick left / right: wz";
 
 enum class Button { R1, L1, Start, Select, R2, L2, F1, F2, A, B, X, Y, Up, Right, Down, Left };  // = bit number
 
@@ -21,24 +27,27 @@ struct Gamepad {
   bool pressed(Button button) const { return ((buttons >> static_cast<int>(button)) & 1) != 0; }
 };
 
-inline Gamepad decode_gamepad(const std::array<std::uint8_t, 40>& packet) {
-  Gamepad pad;
-  pad.buttons = static_cast<std::uint16_t>(packet[2] | (packet[3] << 8));
-  const auto axis = [&](std::size_t offset) {
-    float value = 0;
-    std::memcpy(&value, packet.data() + offset, sizeof value);
-    return value;
-  };
-  pad.lx = axis(4);
-  pad.rx = axis(8);
-  pad.ry = axis(12);
-  pad.l2 = axis(16);
-  pad.ly = axis(20);
-  return pad;
-}
+Gamepad decode_gamepad(const std::array<std::uint8_t, 40>& packet);
 
-// L2 + B = stop, the only function the remote has in this program. unitree_rl_lab uses the same chord for Passive.
-inline bool is_stop_chord(const Gamepad& pad) { return pad.pressed(Button::L2) && pad.pressed(Button::B); }
+// What the operator wants in one control cycle.
+struct Requests {
+  bool fixstand = false, rl = false;  // activations
+  bool stop = false, exit = false;    // always win over activations
+};
+
+// The button mapping of unitree_rl_lab (deploy/robots/g1_23dof), and Select = exit as in unitree_rl_gym.
+// Stop and exit count as long as they are held, so that nothing can be activated meanwhile.
+bool stop_pressed(const Gamepad& pad);  // L2 + B
+bool exit_pressed(const Gamepad& pad);  // Select
+// An activation counts once, when its second button goes down while the first one is held. `previous` is the gamepad
+// in the cycle before. A button that stays down does not activate again after a stop.
+bool fixstand_requested(const Gamepad& pad, const Gamepad& previous);  // L2 + Up
+bool rl_requested(const Gamepad& pad, const Gamepad& previous);        // R1 + X
+
+// The stick positions as velocity command: full deflection is the end of the training range, in between proportional.
+// Left stick forward = vx, right stick to the left = positive wz (turn left). vy is always 0.
+VelocityCommand velocity_command(const Gamepad& pad, const std::array<double, 2>& vx_range,
+                                 const std::array<double, 2>& wz_range);
 
 }  // namespace g1
 

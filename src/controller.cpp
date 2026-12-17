@@ -28,9 +28,13 @@ int open_console(bool hardware) {
   return STDOUT_FILENO;
 }
 
-Controller::Controller(const Config& config, Policy::Inference inference, OperatorInput& input)
+bool operator_confirms_hardware(std::istream& input, bool input_is_terminal) {
+  std::string line;
+  return input_is_terminal && std::getline(input, line) && line == "HARDWARE";
+}
+
+Controller::Controller(const Config& config, Policy::Inference inference)
     : config_(config),
-      input_(input),
       console_(open_console(config.hardware)),
       fsm_(config),
       policy_(config, std::move(inference)) {}
@@ -45,7 +49,9 @@ void Controller::start() {
   std::this_thread::sleep_for(std::chrono::milliseconds(1500));
   reader_.read();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
-  fsm_.start(collect(reader_.read(), input_.take_requests()));  // an activation typed too early is dropped
+  const StateSnapshot robot = reader_.read();
+  previous_gamepad_ = robot.gamepad;  // a button pressed during the checks does not activate anything afterwards
+  fsm_.start(collect(robot));
 }
 
 void Controller::run() {
@@ -71,8 +77,9 @@ void Controller::run() {
 
 // One cycle. The command is computed from the state read in this very cycle: no buffer between policy and robot.
 void Controller::run_cycle() {
-  // 1. Read robot state and operator input.
-  const FsmInput input = collect(reader_.read(), input_.take_requests());
+  // 1. Read robot state and gamepad; both come with LowState.
+  const FsmInput input = collect(reader_.read());
+  previous_gamepad_ = input.robot.gamepad;
 
   // 2. Safety checks, then the operator's requests.
   fsm_.update(input);
@@ -81,7 +88,7 @@ void Controller::run_cycle() {
   //    episode.
   JointArray q_target{};  // used in RL only
   if (fsm_.mode() == Mode::RL) {
-    q_target = run_policy(input.robot.state);
+    q_target = run_policy(input.robot);
   } else {
     policy_.reset();
   }
@@ -91,7 +98,7 @@ void Controller::run_cycle() {
 
     // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next
     //    cycle finds every event and reacts to it.
-    const bool allowed = fsm_.may_publish(collect(reader_.peek(), input_.peek_requests()));
+    const bool allowed = fsm_.may_publish(collect(reader_.peek()));
 
     // 5. Publish. After a failed write the next cycle sends a new command.
     if (allowed && !publisher_.publish(message)) ++write_errors_;
@@ -99,10 +106,13 @@ void Controller::run_cycle() {
   print_messages();
 }
 
-FsmInput Controller::collect(const StateSnapshot& robot, const Requests& requests) const {
+FsmInput Controller::collect(const StateSnapshot& robot) const {
   FsmInput input;
   input.robot = robot;
-  input.requests = requests;
+  input.requests.fixstand = fixstand_requested(robot.gamepad, previous_gamepad_);
+  input.requests.rl = rl_requested(robot.gamepad, previous_gamepad_);
+  input.requests.stop = robot.stop_pressed;
+  input.requests.exit = robot.exit_pressed || exit_requested_;
   if (config_.hardware) input.authority = motion_service_.latest();
   input.last_foreign_ns = publisher_.last_foreign_ns();  // late, because a foreign command can come at any moment
   input.now_ns = now_ns();  // last: waiting for any of the above counts as age
@@ -111,9 +121,9 @@ FsmInput Controller::collect(const StateSnapshot& robot, const Requests& request
 
 // Every error of ONNX Runtime and every unusable target ends here: the mode becomes Passive, so that this cycle already
 // sends damping.
-JointArray Controller::run_policy(const RobotState& state) {
+JointArray Controller::run_policy(const StateSnapshot& robot) {
   try {
-    return policy_.step(state, input_.velocity());
+    return policy_.step(robot.state, velocity_command(robot.gamepad, config_.vx_range, config_.wz_range));
   } catch (const std::exception& error) {
     fsm_.policy_fault(error.what());
     return {};
@@ -121,9 +131,7 @@ JointArray Controller::run_policy(const RobotState& state) {
 }
 
 void Controller::print_messages() {
-  auto messages = fsm_.take_events();
-  if (const std::string text = input_.take_message(); !text.empty()) messages.push_back(text);
-  for (const auto& message : messages) {
+  for (const auto& message : fsm_.take_events()) {
     const std::string line = "g1_ctrl: " + message + "\n";
     [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());  // lost if nobody reads
   }

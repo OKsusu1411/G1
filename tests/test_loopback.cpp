@@ -1,6 +1,6 @@
 // The whole control loop against a fake robot, over real DDS on domain 1 / lo. One scenario per start:
-//   test_loopback normal|start_checks|policy_faults|state_faults|foreign_command|stop_during_inference|blocked_terminal|blocked_pipe
-// The fake robot sends LowState at 500 Hz and records every LowCmd. The inference is a function of the test.
+//   test_loopback normal|start_checks|policy_faults|state_faults|foreign_command|gamepad|stop_during_inference|blocked_terminal|blocked_pipe
+// The fake robot sends LowState with a gamepad packet at 500 Hz and records every LowCmd. The inference is a function of the test.
 #include <fcntl.h>
 
 #include <algorithm>
@@ -35,16 +35,17 @@ struct Received {
 struct World {
   std::mutex mutex;
   std::vector<Received> commands;
+  std::array<std::uint8_t, 40> gamepad{};  // what the fake robot sends
   std::atomic<bool> robot_on{true}, wrong_machine{false};
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
-  std::atomic<bool> inferring{false}, stop_chord{false};
+  std::atomic<bool> inferring{false};
+  std::atomic<float> vx{0}, wz{0};     // velocity command in the newest observation
   std::atomic<int> episode_starts{0};  // observations as after a reset: empty history
   unitree::robot::ChannelPublisher<LowStateMsg> state{kLowStateTopic};
   unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
   Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
-  OperatorInput input{config};
   Controller* controller = nullptr;  // the newest one
   std::thread robot, loop;
   std::atomic<bool> loop_ended{false};
@@ -62,8 +63,10 @@ struct World {
       auto next = std::chrono::steady_clock::now();
       for (std::uint32_t tick = 1;; ++tick) {
         LowStateMsg message = robot_message(tick);
-        if (stop_chord) message.wireless_remote()[2] = 0x20;  // L2
-        if (stop_chord) message.wireless_remote()[3] = 0x02;  // B
+        {
+          const std::lock_guard<std::mutex> lock(mutex);
+          message.wireless_remote() = gamepad;
+        }
         if (wrong_machine) message.mode_machine(4);
         seal(message);
         if (robot_on) state.Write(message);
@@ -74,7 +77,7 @@ struct World {
 
   // Empty = started. Otherwise the reason of the refusal; then the control loop does not run, as in main().
   std::string start() {
-    controller = new Controller(config, [this](const std::vector<float>& o) { return infer(o); }, input);
+    controller = new Controller(config, [this](const std::vector<float>& o) { return infer(o); });
     const std::size_t before = damping_count();
     std::string refusal;
     try {
@@ -97,11 +100,23 @@ struct World {
     return static_cast<std::size_t>(std::count_if(commands.begin(), commands.end(), [](const auto& c) { return c.damping(); }));
   }
 
+  void hold(std::initializer_list<Button> buttons, float left_y = 0, float right_x = 0) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    gamepad = gamepad_packet(buttons, left_y, right_x);
+  }
+  void press(std::initializer_list<Button> buttons, int ms = 40) {
+    hold(buttons);
+    wait_ms(ms);
+    hold({});
+  }
+
   // Marks the left elbow with a target that no other mode produces.
   Action infer(const std::vector<float>& observation) {
     ++inferences;
     const bool empty = std::all_of(observation.begin() + 44, observation.begin() + 264, [](float v) { return v == 0; });
     episode_starts += empty ? 1 : 0;
+    vx = observation[6];  // see policy.hpp
+    wz = observation[8];
     inferring = true;
     wait_ms(inference_ms);
     inferring = false;
@@ -125,9 +140,9 @@ struct World {
     return commands.back();
   }
   void to_rl() {
-    input.handle_key('f');
+    press({Button::L2, Button::Up});
     wait_ms(3100);
-    input.handle_key('r');
+    press({Button::R1, Button::X});
     wait_ms(200);
     CHECK(last().policy());
   }
@@ -142,7 +157,7 @@ struct World {
     CHECK(inferences == before);
   }
   void exit() {
-    input.handle_key('q');
+    press({Button::Select});
     for (int i = 0; i < 300 && !loop_ended; ++i) wait_ms(10);
     CHECK(loop_ended);
   }
@@ -150,7 +165,7 @@ struct World {
 
 void normal(World& world) {
   wait_ms(200);
-  CHECK(world.last().damping());  // Passive without any key
+  CHECK(world.last().damping());  // Passive without any button
   const std::size_t start = world.count();
   wait_ms(1000);
   CHECK_NEAR(world.count() - start, 100, 3);  // 100 Hz on the wire
@@ -164,7 +179,7 @@ void normal(World& world) {
   CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
   CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
 
-  world.input.handle_key(' ');
+  world.press({Button::L2, Button::B});
   world.expect_damping();
   CHECK(world.episode_starts == 1);
   world.to_rl();  // a second episode works, and starts with a reset
@@ -192,13 +207,17 @@ void start_checks(World& world) {
   world.wrong_machine = true;
   refused("LowState: wrong mode_machine");
   world.wrong_machine = false;
-  world.stop_chord = true;
+  world.hold({Button::L2, Button::B});
   refused("stop is pressed");
-  world.stop_chord = false;
-  world.input.request_exit();  // Ctrl-C while the checks are running
+  world.hold({Button::Select});
   refused("exit requested");
-  world.input.handle_key(' ');
-  refused("stop is pressed");
+  world.hold({});
+  std::thread signal([&] {
+    wait_ms(1000);
+    world.controller->request_exit();  // Ctrl-C while the checks are running
+  });
+  refused("exit requested");
+  signal.join();
   CHECK(world.count() == 0);
 
   std::atomic<bool> sending{true};
@@ -212,7 +231,7 @@ void start_checks(World& world) {
   sending = false;
   foreign.join();
 
-  world.input.handle_key('f');  // typed during the checks: has no effect later
+  world.hold({Button::L2, Button::Up});  // pressed during the checks: has no effect later, also while it stays down
   CHECK(world.start().empty());
   wait_ms(200);
   CHECK(world.damping_count() >= 25 && world.last().damping());
@@ -247,10 +266,10 @@ void policy_faults(World& world) {
   for (const auto& command : commands) CHECK(command.damping());
   // 22 ms from the entry on: later than two deadlines, but younger than 30 ms, so every target is sent
   world.inference_ms = 22;
-  world.input.handle_key('f');
+  world.press({Button::L2, Button::Up});
   wait_ms(3100);
   start = world.count();
-  world.input.handle_key('r');
+  world.press({Button::R1, Button::X}, 100);
   wait_ms(300);
   const auto slow = world.since(start);
   CHECK(std::count_if(slow.begin(), slow.end(), [](const auto& command) { return command.policy(); }) >= 10);
@@ -296,38 +315,82 @@ void stop_during_inference(World& world) {
   for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
   wait_ms(1);
   const std::size_t start = world.count();
-  world.input.handle_key('f');  // an activation before the stop must not act after it
-  world.input.handle_key(' ');
+  world.hold({Button::L2, Button::Up, Button::B});  // an activation together with the stop must not act after it
   wait_ms(100);
   for (const auto& command : world.since(start)) CHECK(command.damping());  // not even the target being computed
   world.expect_damping();
 
-  // the same with the stop of the remote, pressed for 4 ms during an inference
+  // the same with a stop that is over, after 4 ms, before the control loop looks at the gamepad again
   world.inference_ms = 0;
+  world.hold({});
+  wait_ms(50);
   world.to_rl();
   world.inference_ms = 8;
   wait_ms(100);
   for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
-  world.input.handle_key('f');
-  world.stop_chord = true;
-  wait_ms(4);
-  world.stop_chord = false;
+  world.press({Button::L2, Button::B}, 4);
   wait_ms(50);
   world.expect_damping();
   world.exit();
 }
 
+// Sticks and buttons on their way through LowState, and what is left of them when the gamepad is gone.
+void gamepad(World& world) {
+  const auto expect_velocity = [&](double vx, double wz) {
+    wait_ms(50);
+    CHECK_NEAR(world.vx, vx, 1e-6);
+    CHECK_NEAR(world.wz, wz, 1e-6);
+  };
+  // a chord acts once: what is still held after a stop does not activate again
+  world.hold({Button::L2, Button::Up});
+  wait_ms(100);
+  CHECK(!world.last().damping());
+  world.hold({Button::L2, Button::Up, Button::B});
+  wait_ms(100);
+  CHECK(world.last().damping());
+  world.hold({Button::L2, Button::Up});
+  wait_ms(100);
+  CHECK(world.last().damping());
+  world.press({});
+
+  world.to_rl();
+  expect_velocity(0, 0);
+  world.hold({}, 0.5F, -0.25F);  // half forward, a quarter to the left
+  expect_velocity(0.75, 0.25);
+  world.hold({}, -1, 1);
+  expect_velocity(0, -1);
+  world.hold({}, 1, 0);
+  expect_velocity(1.5, 0);
+
+  // Gamepad lost, the robot sends a packet of zeros: the velocity goes to zero, the policy goes on
+  world.hold({});
+  expect_velocity(0, 0);
+  CHECK(world.last().policy());
+
+  // Gamepad lost, the robot repeats the last packet: this looks like a stick that is held still, so the velocity stays.
+  // A known limit (docs/hardware.md). What still works is the end by signal, with damping.
+  world.hold({}, 0.5F, 0);
+  wait_ms(1000);
+  expect_velocity(0.75, 0);
+  CHECK(world.last().policy());
+  world.controller->request_exit();
+  wait_ms(50);
+  CHECK(world.last().damping());
+  for (int i = 0; i < 300 && !world.loop_ended; ++i) wait_ms(10);
+  CHECK(world.loop_ended);
+}
+
 // Nobody reads the output (a stalled SSH connection): the loop goes on, only its messages are lost.
 // Standard output is a full terminal or pipe from before the first message until the end.
 void blocked_output(World& world) {
-  world.to_rl();
   const std::size_t start = world.count();
   for (int i = 0; i < 5; ++i) {
-    world.input.handle_key('w');  // each prints a line
-    wait_ms(100);
+    world.press({Button::R1, Button::X}, 50);  // refused in Passive; each prints a line
+    wait_ms(50);
   }
   CHECK_NEAR(world.count() - start, 50, 3);
-  world.input.handle_key(' ');
+  world.to_rl();
+  world.press({Button::L2, Button::B});
   world.expect_damping();
   world.exit();
 }
@@ -363,6 +426,7 @@ int main(int argc, char** argv) {
   else if (name == "policy_faults") policy_faults(world);
   else if (name == "state_faults") state_faults(world);
   else if (name == "foreign_command") foreign_command(world);
+  else if (name == "gamepad") gamepad(world);
   else if (name == "stop_during_inference") stop_during_inference(world);
   else if (blocked) blocked_output(world);
   else CHECK(false);

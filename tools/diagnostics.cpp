@@ -27,7 +27,7 @@ std::mutex mutex;
 using ImuMsg = unitree_hg::msg::dds_::IMUState_;
 g1::LowStateMsg newest, newest_valid;
 ImuMsg torso;
-std::uint64_t received = 0, rejected = 0, torso_received = 0, commands = 0;
+std::uint64_t received = 0, rejected = 0, torso_received = 0, commands = 0, packet_changes = 0;
 std::uint16_t buttons_seen = 0;
 
 int problems = 0;
@@ -98,9 +98,18 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   } else {
     line("info", "torso IMU", "tilt %.3f rad", g1::tilt(torso.quaternion()));
   }
-  const g1::Gamepad pad = g1::decode_gamepad(newest_valid.wireless_remote());
-  line("info", "remote", "buttons seen 0x%04x%s, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen,
-       robot.stop_chord ? ", L2 + B seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
+  // The raw packet, too: whether it shows that the gamepad is switched off has to be found out on the robot.
+  const g1::Gamepad& pad = robot.gamepad;
+  line("info", "gamepad", "buttons seen 0x%04x%s, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen,
+       robot.stop_pressed ? ", L2 + B seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
+  std::string packet;
+  for (const std::uint8_t byte : newest_valid.wireless_remote()) {
+    char hex[4];
+    std::snprintf(hex, sizeof hex, " %02x", byte);
+    packet += hex;
+  }
+  line("info", "gamepad packet", "changed %llu times, last:%s", static_cast<unsigned long long>(packet_changes),
+       packet.c_str());
 
   // Positions, so that a person can compare them with the robot: zero offsets and signs cannot be checked by software.
   for (int i = 0; i < g1::kJoints; ++i) {
@@ -142,6 +151,7 @@ int run(const std::string& network, int seconds) {
     ++received;
     g1::RobotState state;
     if (g1::decode(newest, state) == g1::Reject::None) {
+      packet_changes += newest.wireless_remote() != newest_valid.wireless_remote() ? 1 : 0;
       newest_valid = newest;
     } else {
       ++rejected;

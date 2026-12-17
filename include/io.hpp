@@ -9,6 +9,7 @@
 #include <unitree/idl/hg/LowState_.hpp>
 #include <unitree/robot/channel/channel_subscriber.hpp>
 
+#include "gamepad.hpp"
 #include "types.hpp"
 
 namespace g1 {
@@ -45,6 +46,7 @@ Reject decode(const LowStateMsg& message, RobotState& state);
 // What the control loop gets from one read.
 struct StateSnapshot {
   RobotState state;              // newest valid LowState
+  Gamepad gamepad;               // of the same message
   std::int64_t received_ns = 0;  // when it arrived; 0 = none yet
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
   // are over before it looks.
@@ -52,7 +54,8 @@ struct StateSnapshot {
   Reject last_reject = Reject::None;  // why the newest rejected message was rejected
   std::int64_t longest_gap_ns = 0;  // longest time between two valid messages
   bool wrong_mode = false;          // a message with correct CRC came from another machine type or PR mode
-  bool stop_chord = false;          // L2 + B was or is pressed on the remote
+  bool stop_pressed = false;        // L2 + B was or is pressed on the gamepad
+  bool exit_pressed = false;        // the same for Select
 };
 
 // Receives LowState and keeps the newest valid sample. The robot sends more often than the control loop reads: the
@@ -71,8 +74,7 @@ class StateReader {
  private:
   std::mutex mutex_;  // protects everything below except the subscriber
   StateSnapshot latest_;
-  int current_streak_ = 0;         // rejected messages in a row until now
-  bool stop_chord_held_ = false;  // in the newest valid message
+  int current_streak_ = 0;  // rejected messages in a row until now
 
   unitree::robot::ChannelSubscriber<LowStateMsg> subscriber_{kLowStateTopic};
 };

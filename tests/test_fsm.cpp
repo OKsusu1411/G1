@@ -178,7 +178,6 @@ int main() {
   fault_in_rl([](auto& i) { i.robot.wrong_mode = true; }, Mode::Passive, "wrong mode_machine");
   fault_in_rl([](auto& i) { tip_over(i, 1.01); }, Mode::Passive, "bad orientation");
   fault_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive, "user stop");
-  fault_in_rl([](auto& i) { i.robot.stop_chord = true; }, Mode::Passive, "user stop");
 
   fault_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent, "motion service");  // over already
 
@@ -190,7 +189,6 @@ int main() {
   held_back_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent);
   held_back_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive);
   held_back_in_rl([](auto& i) { i.requests.exit = true; }, Mode::Passive);
-  held_back_in_rl([](auto& i) { i.robot.stop_chord = true; }, Mode::Passive);
   held_back_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive);
   {  // the same for FixStand; damping is held back only without authority
     const Change stop = [](auto& i) { i.requests.stop = true; };
@@ -328,7 +326,6 @@ int main() {
   refused_start([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, "LowState: no valid message for 20 ms");
   refused_start([](auto& i) { i.robot.reject_streak = 3; }, "LowState: invalid messages");
   refused_start([](auto& i) { i.robot.wrong_mode = true; }, "LowState: wrong mode_machine");
-  refused_start([](auto& i) { i.robot.stop_chord = true; }, "stop is pressed");
   refused_start([](auto& i) { i.requests.stop = true; }, "stop is pressed");
   refused_start([](auto& i) { i.requests.exit = true; }, "exit requested");
   refused_start([](auto& i) { i.authority = {}; }, "motion service not confirmed released");

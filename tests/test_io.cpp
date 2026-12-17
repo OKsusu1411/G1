@@ -99,31 +99,40 @@ int main() {
   CHECK(snapshot.longest_gap_ns >= 25'000'000 && snapshot.longest_gap_ns < 500'000'000);
   CHECK(reader.read().longest_gap_ns == 0);
 
-  LowStateMsg chord = good;
-  chord.wireless_remote()[2] = 1U << 5;  // L2
-  chord.wireless_remote()[3] = 1U << 1;  // B
-  seal(chord);
-  reader.receive(chord);
-  reader.receive(good);
-  CHECK(reader.peek().stop_chord && reader.peek().stop_chord);  // a look does not take it away
-  CHECK(reader.read().stop_chord);  // a short press
-  CHECK(!reader.read().stop_chord);
-  reader.receive(chord);
-  CHECK(reader.read().stop_chord && reader.read().stop_chord);  // held
-  reader.receive(good);
-  CHECK(!reader.read().stop_chord);  // released
+  // ---- Gamepad: the newest packet, and stop and exit also if they were pressed only between two reads
+  const auto with_gamepad = [&](const std::array<std::uint8_t, 40>& packet) {
+    LowStateMsg changed = good;
+    changed.wireless_remote() = packet;
+    seal(changed);
+    return changed;
+  };
+  reader.receive(with_gamepad(gamepad_packet({Button::X}, 0.5F, -0.25F)));
+  snapshot = reader.read();
+  CHECK(snapshot.gamepad.pressed(Button::X) && snapshot.gamepad.ly == 0.5F && snapshot.gamepad.rx == -0.25F);
+  CHECK(!snapshot.stop_pressed && !snapshot.exit_pressed);
+  LowStateMsg damaged = with_gamepad(gamepad_packet({Button::L2, Button::B}));
+  damaged.wireless_remote()[20] ^= 1U;  // the packet is part of the CRC
+  reader.receive(damaged);
+  CHECK(!reader.read().stop_pressed && reader.read().gamepad.ly == 0.5F);
 
-  // ---- Remote
-  std::array<std::uint8_t, 40> packet{};
-  packet[2] = 0x20;
-  CHECK(decode_gamepad(packet).pressed(Button::L2) && !is_stop_chord(decode_gamepad(packet)));
-  packet[2] = 0;
-  packet[3] = 0x02;
-  CHECK(decode_gamepad(packet).pressed(Button::B) && !is_stop_chord(decode_gamepad(packet)));
-  const float axes[5] = {0.1F, 0.2F, 0.3F, 0.4F, 0.5F};
-  std::memcpy(packet.data() + 4, axes, sizeof axes);
-  const Gamepad pad = decode_gamepad(packet);
-  CHECK(pad.lx == 0.1F && pad.rx == 0.2F && pad.ry == 0.3F && pad.l2 == 0.4F && pad.ly == 0.5F);
+  const LowStateMsg stop = with_gamepad(gamepad_packet({Button::L2, Button::B}));
+  const LowStateMsg exit = with_gamepad(gamepad_packet({Button::Select}));
+  for (const auto& [pressed, flag] : {std::pair{&stop, &StateSnapshot::stop_pressed}, std::pair{&exit, &StateSnapshot::exit_pressed}}) {
+    reader.receive(*pressed);
+    reader.receive(good);
+    CHECK(reader.peek().*flag && reader.peek().*flag);  // a look does not take it away
+    CHECK(reader.read().*flag);                         // a short press
+    CHECK(!(reader.read().*flag));
+    reader.receive(*pressed);
+    CHECK(reader.read().*flag && reader.read().*flag);  // held
+    reader.receive(good);
+    CHECK(!(reader.read().*flag));  // released
+  }
+  reader.receive(stop);
+  CHECK(!reader.peek().exit_pressed);
+  reader.read();
+  reader.receive(exit);
+  CHECK(!reader.read().stop_pressed);
 
   // ---- Encoding: 23 joints in mode 1, the 12 other slots zero
   JointCommand command;

@@ -10,8 +10,6 @@
 #include <initializer_list>
 #include <unitree/robot/channel/channel_factory.hpp>
 
-#include "gamepad.hpp"
-
 namespace g1 {
 namespace {
 
@@ -168,18 +166,21 @@ void StateReader::receive(const LowStateMsg& message) {
   latest_.state = state;
   latest_.received_ns = now;
   current_streak_ = 0;
-  stop_chord_held_ = is_stop_chord(decode_gamepad(message.wireless_remote()));
-  latest_.stop_chord |= stop_chord_held_;
+  latest_.gamepad = decode_gamepad(message.wireless_remote());
+  latest_.stop_pressed |= stop_pressed(latest_.gamepad);
+  latest_.exit_pressed |= exit_pressed(latest_.gamepad);
 }
 
 StateSnapshot StateReader::read() {
   const std::lock_guard<std::mutex> lock(mutex_);
   StateSnapshot result = latest_;
-  result.stop_chord |= stop_chord_held_;    // pressed since the previous read, or still held
+  result.stop_pressed |= stop_pressed(latest_.gamepad);  // pressed since the previous read, or still held
+  result.exit_pressed |= exit_pressed(latest_.gamepad);
   latest_.reject_streak = current_streak_;  // a streak that is still running goes on
   latest_.longest_gap_ns = 0;
   latest_.wrong_mode = false;
-  latest_.stop_chord = false;
+  latest_.stop_pressed = false;
+  latest_.exit_pressed = false;
   return result;
 }
 

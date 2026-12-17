@@ -37,7 +37,7 @@ void Fsm::start(const FsmInput& input) {
   if (input.requests.exit) refuse_start("exit requested");
   const std::string problem = state_problem(input);
   if (!problem.empty()) refuse_start("LowState: " + problem);
-  if (input.requests.stop || input.robot.stop_chord) refuse_start("stop is pressed");
+  if (input.requests.stop) refuse_start("stop is pressed");
   if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
     refuse_start("another LowCmd publisher");
@@ -66,7 +66,7 @@ bool Fsm::may_publish(const FsmInput& newest) {
   if (!authority_problem(newest).empty()) return false;  // not even damping
   if (mode_ == Mode::Passive) return true;               // damping is right whatever the robot or the operator does
 
-  if (newest.requests.stop || newest.requests.exit || newest.robot.stop_chord) return false;
+  if (newest.requests.stop || newest.requests.exit) return false;
   // The policy step took too long. The next update() cannot see this, because it starts from a new robot state. So the
   // reaction has to come from here, unlike for all the other reasons.
   if (mode_ == Mode::RL && newest.now_ns - command_state_ns_ > kCommandTimeoutNs) {
@@ -98,7 +98,7 @@ Fsm::Fault Fsm::first_fault(const FsmInput& input) const {
   if (active && tilted_too_far(input.robot.state)) return {Reaction::Damp, "bad orientation"};
 
   // 5. The operator's stop.
-  if (input.requests.stop || input.robot.stop_chord) return {Reaction::Damp, "user stop"};
+  if (input.requests.stop) return {Reaction::Damp, "user stop"};
   return {};
 }
 

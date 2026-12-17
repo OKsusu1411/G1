@@ -71,6 +71,7 @@ int main(int argc, char** argv) {
   CHECK(says("mode_machine 10, expected 10") && says("0 rejected") && says("right_wrist_roll_joint, 61 deg C"));
   CHECK(says("slot 18 left_elbow_joint") && says("q   1.250 rad") && says("0 problem(s)"));
   CHECK(says("sticks (0.10, 0.50) (0.20, 0.30)"));
+  CHECK(says("gamepad packet   changed 1 times, last: 00 00 00 00 cd cc cc 3d"));
 
   fault = 1;
   CHECK(run(diagnostics + " sim 1") == 1);

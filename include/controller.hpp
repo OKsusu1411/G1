@@ -2,15 +2,17 @@
 #ifndef G1_CONTROLLER_HPP
 #define G1_CONTROLLER_HPP
 
+#include <atomic>
 #include <cstdint>
+#include <istream>
 #include <string>
 
 #include "authority.hpp"
 #include "command_publisher.hpp"
 #include "config.hpp"
 #include "fsm.hpp"
+#include "gamepad.hpp"
 #include "io.hpp"
-#include "operator_input.hpp"
 #include "policy.hpp"
 
 namespace g1 {
@@ -21,27 +23,30 @@ namespace g1 {
 // refuses to start.
 int open_console(bool hardware);
 
+// Hardware mode starts only after a person has typed HARDWARE at a terminal.
+bool operator_confirms_hardware(std::istream& input, bool input_is_terminal);
+
 // Must never be destroyed once start() was called: callbacks of the SDK use it. End the program with finish_process().
 class Controller {
  public:
-  Controller(const Config& config, Policy::Inference inference, OperatorInput& input);
+  Controller(const Config& config, Policy::Inference inference);
 
   // Opens the topics, listens for 2 s and checks whether this program may begin to send. Throws if not. The network
   // must be open. Nothing is sent here: run() sends the first command, and is called only if start() has returned.
   void start();
   void run();  // the control loop; returns when the program should end
+  void request_exit() { exit_requested_ = true; }  // for signal handlers: only sets an atomic flag
   bool lost_authority() const { return fsm_.lost_authority(); }
   std::string report() const;  // counters as text
 
  private:
   void run_cycle();
-  // Adds the other inputs and the time to what was read from the robot and from the operator.
-  FsmInput collect(const StateSnapshot& robot, const Requests& requests) const;
-  JointArray run_policy(const RobotState& state);
+  // Adds the other inputs and the time to what was read from the robot.
+  FsmInput collect(const StateSnapshot& robot) const;
+  JointArray run_policy(const StateSnapshot& robot);
   void print_messages();
 
   const Config config_;
-  OperatorInput& input_;
   const int console_;  // file descriptor for messages; never blocks
 
   StateReader reader_;
@@ -49,6 +54,9 @@ class Controller {
   MotionServiceMonitor motion_service_;  // hardware only
   Fsm fsm_;
   Policy policy_;
+
+  std::atomic<bool> exit_requested_{false};
+  Gamepad previous_gamepad_;  // of the last cycle: an activation counts only when its button goes down
 
   std::uint64_t cycles_ = 0, deadline_misses_ = 0, write_errors_ = 0;
 };

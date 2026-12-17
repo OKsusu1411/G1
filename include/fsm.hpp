@@ -1,7 +1,7 @@
 // The state machine of the controller. It decides; it never touches DDS, threads or the clock.
 //
-//   start checks ──> Passive ──f──> FixStand ──r (after 3 s)──> RL
-//                       ^──────────────┴── stop or fault ────────┘
+//   start checks ──> Passive ──L2 + Up──> FixStand ──R1 + X (after 3 s)──> RL
+//                       ^────────────────────┴──── stop (L2 + B) or fault ───┘
 //   any of these ── authority lost ──> Silent (nothing is sent any more, the program ends)
 //   any of these ── exit ──> Passive for 2 s, then Silent
 //
@@ -18,9 +18,9 @@
 
 #include "authority.hpp"
 #include "config.hpp"
+#include "gamepad.hpp"
 #include "io.hpp"
 #include "joint_command.hpp"
-#include "operator_input.hpp"
 
 namespace g1 {
 
@@ -33,7 +33,7 @@ struct FsmInput {
   StateSnapshot robot;
   std::int64_t last_foreign_ns = 0;  // last LowCmd of another program; 0 = never
   AuthorityStatus authority;         // hardware only
-  Requests requests;
+  Requests requests;                 // gamepad, and exit also from a signal
 };
 
 class Fsm {
