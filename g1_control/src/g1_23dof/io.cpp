@@ -1,5 +1,6 @@
 #include "io.hpp"
 #include "gamepad.hpp"
+#include "yaml_handler.hpp"
 
 #include <unitree/dds_wrapper/common/crc.h>
 
@@ -10,11 +11,8 @@
 
 namespace {
 
-constexpr std::uint8_t mode_machine_23dof_mode10 = 10;
-constexpr std::chrono::milliseconds max_command_state_age(100);
-
-constexpr std::uint8_t mode_machine_23dof_rev1 = 4;
-constexpr std::uint8_t pitch_roll_mode = 0;           // 0: pr mode(joint space), 1: ab mode(motor space)  
+const std::chrono::milliseconds max_command_state_age(100);
+const std::uint8_t pitch_roll_mode = 0;  // Pitch/roll joint coordinates.
 
 // Check the packet layout used by the existing gamepad header.
 static_assert(sizeof(RockerBtnDataStruct) == 40, "Expected a 40-byte remote packet");
@@ -37,6 +35,10 @@ g1::Io::Io(const char* network_interface, bool enable_motor_commands)
     lowcmd_publisher_.InitChannel();
   }
 }
+
+g1::Io::Io(const YAML::Node& config)
+    : Io(load_setting<std::string>(config, "network").c_str(),
+         load_setting<bool>(config, "publish_motor_commands")) {}
 
 // Save the latest DDS message before the callback returns.
 void g1::Io::receive_low_state(const void* message) {
@@ -105,8 +107,7 @@ void g1::Io::read_motors() {
 void g1::Io::read_joint_state() {
   has_joint_state_ = false;
   // Execption handling
-  if (lowstate_.mode_machine() != mode_machine_23dof_rev1 ||
-      lowstate_.mode_pr() != pitch_roll_mode) {
+  if (lowstate_.mode_pr() != pitch_roll_mode) {
     return;
   }
 
@@ -214,8 +215,7 @@ const g1::TorsoImuData* g1::Io::get_torso_imu() const {
 // Publish a command tagged with the feedback used to compute it.
 bool g1::Io::write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command) {
   const auto mode_machine = lowstate_.mode_machine();
-  if (!motor_commands_enabled_ || command.mode_pr() > 1 ||
-      (mode_machine != mode_machine_23dof_rev1 && mode_machine != mode_machine_23dof_mode10)) {
+  if (!motor_commands_enabled_ || command.mode_pr() > 1) {
     return false;
   }
 
@@ -248,13 +248,9 @@ bool g1::Io::write_motor_command(const unitree_hg::msg::dds_::LowCmd_& command) 
   std::memcpy(words.data(), &packet, sizeof(packet) - sizeof(packet.crc()));
   packet.crc() = ::crc32_core(words.data(), static_cast<std::uint32_t>(words.size()));
 
-  {
-    std::lock_guard<std::mutex> lock(receive_mutex_);
-    if (std::chrono::steady_clock::now() - lowstate_received_ >= max_command_state_age ||
-        latest_lowstate_.mode_machine() != mode_machine ||
-        latest_lowstate_.mode_pr() != lowstate_.mode_pr()) {
-      return false;
-    }
+  // Check the age of the feedback used to compute this command.
+  if (std::chrono::steady_clock::now() - lowstate_received_ >= max_command_state_age) {
+    return false;
   }
   return lowcmd_publisher_.Write(packet);
 }

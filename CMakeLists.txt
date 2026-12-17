@@ -52,7 +52,8 @@ if(BUILD_G1_POLICY)
     add_executable(g1_policy
         g1_control/src/g1_control.cpp
         g1_control/src/g1_23dof/io.cpp
-        g1_control/src/g1_23dof/pd_control.cpp)
+        g1_control/src/g1_23dof/pd_controller.cpp
+        g1_control/src/g1_23dof/policy.cpp)
     target_include_directories(g1_policy PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/g1_control/lib/g1_23dof"
         "${ONNXRUNTIME_INCLUDE_DIR}")

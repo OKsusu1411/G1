@@ -1,8 +1,13 @@
+#ifndef _YAML_HANDLER_H
+#define _YAML_HANDLER_H
+
 #include <yaml-cpp/yaml.h>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 
 // Read setting parameters from YAML file
+// Load into buffer
 template<typename T>
 void inline load_setting(T& buffer, const YAML::Node& config, const char* key) {
   const YAML::Node node = config[key];
@@ -19,8 +24,18 @@ void inline load_setting(T& buffer, const YAML::Node& config, const char* key) {
   }
 };
 
+// Return into value
+template<typename T>
+T inline load_setting(const YAML::Node& config, const char* key) {
+  T value{};
+  load_setting(value, config, key);
+  return value;
+}
+
 // Write setting into YAML file (on progress)
 template<typename T>
 void inline write_setting(T& buffer, const YAML::Node& config, const char* key) {
     // Maybe later haha
 };
+
+#endif // _YAML_HANDLER_H

@@ -13,6 +13,10 @@
 #include <unitree/robot/channel/channel_publisher.hpp>
 #include <unitree/robot/channel/channel_subscriber.hpp>
 
+namespace YAML {
+class Node;
+}
+
 namespace g1 {
 
 constexpr std::size_t motor_slots = 35;
@@ -69,6 +73,7 @@ struct TorsoImuData {
 class Io {
  public:
   explicit Io(const char* network_interface, bool enable_motor_commands = false);
+  explicit Io(const YAML::Node& config);
 
   // Refresh received data and report whether a new LowState was read.
   bool update();

@@ -9,16 +9,9 @@ namespace g1 {
 
 using PolicyAction = std::array<float, joint_count>;
 
-// struct PdConfig {
-//   float action_scale = 0.0F;
-//   std::array<float, joint_count> natural_joint_pos{};
-//   std::array<float, joint_count> joint_p_gain{};
-//   std::array<float, joint_count> joint_d_gain{};
-// };
-
-unitree_hg::msg::dds_::LowCmd_ make_pd_command(const YAML::Node& config config,
-                                               const PolicyAction& action,
-                                               const JointState& state);
+unitree_hg::msg::dds_::LowCmd_ make_pd_command(const YAML::Node& config,
+                                             const PolicyAction& action,
+                                             const JointState& state);
 
 }  // namespace g1
 

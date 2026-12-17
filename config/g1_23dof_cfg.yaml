@@ -4,7 +4,16 @@
 history_buffer_size: 5
 policy_checkpoint_path: checkpoint/agent_92000.onnx
 policy_device: cpu
-policy_period_ms: 20
+control_frequency_hz: 500
+policy_decimation: 5
+policy_input_name: observations
+policy_output_name: actions
+policy_phase_period_s: 1.0                  # Gait phase
+policy_velocity_command: [0.0, 0.0, 0.0]    # Temporary command
+# Zero-based indices in joint_names. ONNX packs arm before leg.
+policy_joint_order:
+  arm: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+  leg: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 action_scale: 0.5
 publish_motor_commands: false
 log_csv_path: g1_log.csv
