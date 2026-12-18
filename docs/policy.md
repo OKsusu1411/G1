@@ -8,7 +8,7 @@ Policy 파일은 `checkpoint/`에 저장하고, `config/g1_23dof.yaml`의 `polic
 policy_path: ../checkpoint/<your/onnx/filename>
 ```
 
-제어기는 ONNX Runtime CPU를 사용하여 100 Hz로 추론한다.
+제어기는 ONNX Runtime CPU를 사용하여 `control_frequency_hz`(100 Hz)마다 추론한다.
 
 | Tensor | Name | Shape | Type |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ policy_path: ../checkpoint/<your/onnx/filename>
 
 기본 자세 및 PD gain의 배열 순서는 `include/types.hpp`의 `kJointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
 
-> 프로그램은 설정 값을 검사하지 않는다. 관절 이름 오타·누락·중복, 0 이하이거나 유한하지 않은 게인, 100 Hz가 아닌 주기도 그대로 사용한다. 관절 이름이 틀리면 프로그램이 잘못된 메모리를 쓸 수 있다. 설정을 바꾼 뒤에는 값을 직접 확인하고 MuJoCo로 검증한다.
+> 프로그램은 설정 값을 검사하지 않는다. 관절 이름 오타·누락·중복, 0 이하이거나 유한하지 않은 게인, 100 Hz가 아닌 주기도 그대로 사용한다. `gait_phase_period_s`가 제어 주기의 정수배가 아니면 시작하지 않는다. 관절 이름이 틀리면 프로그램이 잘못된 메모리를 쓸 수 있다. 설정을 바꾼 뒤에는 값을 직접 확인하고 MuJoCo로 검증한다.
 
 ## 3. Plain Observation 및 Action
 

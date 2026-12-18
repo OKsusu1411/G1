@@ -142,8 +142,8 @@ FsmInput Controller::set_fsm(const StateSnapshot& robot) const {
   return input;
 }
 
-// Every error of ONNX Runtime and every unusable target ends here: the mode becomes Passive, so that this cycle already
-// sends damping.
+// Every error of the inference ends here: the mode becomes Passive, so that this cycle already sends damping. The target
+// itself is not checked.
 JointArray Controller::run_policy(const StateSnapshot& robot) {
   try {
     return policy_.step(robot.state, velocity_command(robot.gamepad, config_.vx_range, config_.wz_range));

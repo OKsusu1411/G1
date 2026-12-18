@@ -57,7 +57,7 @@ class Fsm {
   // The safety check and the transitions, once per cycle: faults first, then the operator's requests.
   void update(const FsmInput& input);
 
-  // The policy gave no usable target in this cycle: RL -> Passive.
+  // The inference failed in this cycle: RL -> Passive.
   void check_policy_fault(const std::string& reason);
 
   // Empty if only this program commands the motors: no foreign LowCmd and no answer other than "released" since the

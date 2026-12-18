@@ -315,7 +315,7 @@ void policy_faults(World& world) {
     world.inference_fault = false;
     world.to_rl();
   }
-  // An inference of 15 ms: every deadline is missed, but the targets are fresh enough and are sent
+  // An inference of 15 ms: every deadline is missed, and every target is sent
   world.inference_ms = 15;
   std::size_t start = world.count();
   wait_ms(500);
@@ -326,8 +326,8 @@ void policy_faults(World& world) {
   world.inference_ms = 0;
   wait_ms(200);
   CHECK_NEAR(world.count() - start, 20, 2);
-  // 40 ms: the target of every inference is still sent, because the newest robot state is fresh. There is no limit
-  // on the age of the state from which an RL command was computed.
+  // 40 ms: the target of every inference is still sent. There is no limit on the age of the state from which an RL
+  // command was computed.
   world.inference_ms = 40;
   wait_ms(50);
   start = world.count();
