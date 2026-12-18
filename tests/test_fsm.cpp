@@ -126,7 +126,7 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::Passive && bench.sent && bench.saw("start checks passed, Passive"));
 
     bench.cycle([](auto& i) { i.requests.rl = true; });
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("only from a finished FixStand"));
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("RL: only from FixStand"));
 
     bench.cycle([](auto& i) { i.requests.fixstand = true; i.robot.state.q.fill(0.4F); });
     CHECK(bench.fsm.mode() == Mode::FixStand);
@@ -137,10 +137,7 @@ int main() {
       CHECK_NEAR(bench.fsm.fixstand_target(start + 1500 * kMs)[i], (0.4 + q0) / 2, 1e-6);
       CHECK_NEAR(bench.fsm.fixstand_target(start + 9000 * kMs)[i], q0, 1e-6);
     }
-    for (int k = 0; k < 298; ++k) bench.cycle();
-    bench.cycle([](auto& i) { i.requests.rl = true; });  // 2.99 s
-    CHECK(bench.fsm.mode() == Mode::FixStand && bench.saw("FixStand not finished"));
-    bench.cycle([](auto& i) { i.requests.rl = true; });  // 3.00 s
+    bench.cycle([](auto& i) { i.requests.rl = true; });  // 10 ms after the entry: RL does not wait for the end of the ramp
     CHECK(bench.fsm.mode() == Mode::RL);
     bench.cycle();
     CHECK(bench.fsm.mode() == Mode::RL);
@@ -235,7 +232,7 @@ int main() {
     CHECK((standing.fsm.mode() == Mode::FixStand) == !hardware);
   }
 
-  // ---- The policy step: failed, or its command too old
+  // ---- The policy step: failed, or slow
   {
     Bench bench;
     bench.to_rl();
@@ -244,22 +241,13 @@ int main() {
     bench.cycle();
     CHECK(bench.saw("RL -> Passive: policy fault: broken") && bench.fsm.mode() == Mode::Passive && bench.sent);
   }
-  for (bool first_command : {true, false}) {  // one limit, also for the first command after the entry
-    for (int age_ms : {11, 21, 30, 31}) {     // the state was 2 ms old at the start
+  for (bool first_command : {true, false}) {  // a slow step alone holds nothing back: only the newest state counts
+    for (int work_ms : {11, 31, 100}) {
       Bench bench;
-      first_command ? bench.request_rl((age_ms - 2) * kMs) : bench.to_rl();
-      if (!first_command) bench.cycle({}, {}, (age_ms - 2) * kMs);
-      CHECK(bench.sent == (age_ms <= 30));  // a missed deadline of 10 ms alone holds nothing back
-      CHECK(bench.fsm.mode() == (age_ms <= 30 ? Mode::RL : Mode::Passive));
-      CHECK(bench.saw("policy fault: command older than 30 ms") == (age_ms == 31));
+      first_command ? bench.request_rl(work_ms * kMs) : bench.to_rl();
+      if (!first_command) bench.cycle({}, {}, work_ms * kMs);
+      CHECK(bench.sent && bench.fsm.mode() == Mode::RL && bench.events.find("policy fault") == std::string::npos);
     }
-  }
-
-  {  // both too old: the expired command must not be forgotten, even if the next state is fresh
-    Bench bench;
-    bench.to_rl();
-    bench.cycle({}, [](auto& i) { i.robot.received_ns = i.now_ns - 22 * kMs; }, 32 * kMs);
-    CHECK(!bench.sent && bench.fsm.mode() == Mode::Passive && bench.saw("command older than 30 ms"));
   }
 
   // ---- Several faults at once: authority, exit, state, tilt, stop

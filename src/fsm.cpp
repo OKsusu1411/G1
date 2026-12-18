@@ -8,11 +8,10 @@ namespace g1 {
 
 // Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs (io.hpp),
 // kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (command_publisher.cpp).
-constexpr std::int64_t kMs = 1'000'000;  // [ns]
-constexpr double kMaxTiltRad = 1;                           // hardware, FixStand and RL: more tilt than this is a fault
-constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose; RL is possible afterwards
+constexpr std::int64_t kMs = 1'000'000;                     // [ns]
+constexpr double kMaxTiltRad = 1;                           // FixStand and RL: more tilt than this is a fault
+constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose
 constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
-constexpr std::int64_t kCommandTimeoutNs = 30 * kMs;        // an RL command is not sent if its robot state is older
 constexpr std::int64_t kForeignQuietNs = 500 * kMs;         // start: no foreign LowCmd for this long
 
 const char* to_string(Mode mode) {
@@ -47,8 +46,6 @@ void Fsm::start(const FsmInput& input) {
 // ------------------------------------------------------------------------------------------------------- one cycle
 
 void Fsm::update(const FsmInput& input) {
-  command_state_ns_ = input.robot.received_ns;
-
   const Fault fault = first_fault(input);
   if (fault.reaction == Reaction::None) {
     operator_requests(input);  // only a healthy cycle may activate something
@@ -64,12 +61,6 @@ bool Fsm::may_publish(const FsmInput& newest) {
   if (mode_ == Mode::Passive) return true;               // damping is right whatever the robot or the operator does
 
   if (newest.requests.stop || newest.requests.exit) return false;
-  // The policy step took too long. The next update() cannot see this, because it starts from a new robot state. So the
-  // reaction has to come from here, unlike for all the other reasons.
-  if (mode_ == Mode::RL && newest.now_ns - command_state_ns_ > kCommandTimeoutNs) {
-    policy_fault("command older than 30 ms");
-    return false;
-  }
   return newest.now_ns - newest.robot.received_ns <= kStateTimeoutNs;
 }
 
@@ -166,13 +157,12 @@ void Fsm::operator_requests(const FsmInput& input) {
         mode_start_ns_ = input.now_ns;
         go(Mode::FixStand, "user");
       } else if (requests.rl) {
-        refuse("RL: only from a finished FixStand");
+        refuse("RL: only from FixStand");
       }
       break;
 
     case Mode::FixStand:
       if (requests.rl) {
-        if (input.now_ns - mode_start_ns_ < kFixStandDurationNs) return refuse("RL: FixStand not finished");
         go(Mode::RL, "user");
       }
       break;

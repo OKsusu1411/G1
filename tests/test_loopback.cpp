@@ -297,23 +297,16 @@ void policy_faults(World& world) {
   world.inference_ms = 0;
   wait_ms(200);
   CHECK_NEAR(world.count() - start, 20, 2);
-  // 40 ms: nothing is sent meanwhile, and the old target is never sent
+  // 40 ms: the target of every inference is still sent, because the newest robot state is fresh. There is no limit
+  // on the age of the state from which an RL command was computed.
   world.inference_ms = 40;
-  wait_ms(30);
+  wait_ms(50);
   start = world.count();
-  world.expect_damping();
-  const auto commands = world.since(start);
-  for (const auto& command : commands) CHECK(command.damping());
-  // 22 ms from the entry on: later than two deadlines, but younger than 30 ms, so every target is sent
-  world.inference_ms = 22;
-  world.press({Button::L2, Button::Up});
-  wait_ms(3100);
-  start = world.count();
-  world.press({Button::R1, Button::X}, 100);
-  wait_ms(300);
+  wait_ms(500);
   const auto slow = world.since(start);
-  CHECK(std::count_if(slow.begin(), slow.end(), [](const auto& command) { return command.policy(); }) >= 10);
-  CHECK(world.last().policy());
+  CHECK_NEAR(slow.size(), 12, 3);
+  for (const auto& command : slow) CHECK(command.policy());
+  world.inference_ms = 0;
   world.exit();
 }
 

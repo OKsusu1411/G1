@@ -1,6 +1,6 @@
 // The state machine of the controller. It decides; it never touches DDS, threads or the clock.
 //
-//   start checks ──> Passive ──L2 + Up──> FixStand ──R1 + X (after 3 s)──> RL
+//   start checks ──> Passive ──L2 + Up──> FixStand ──R1 + X──> RL
 //                       ^────────────────────┴──── stop (L2 + B) or fault ───┘
 //   any of these ── authority lost ──> Silent (nothing is sent any more, the program ends)
 //   any of these ── exit ──> Passive for 2 s, then Silent
@@ -50,8 +50,8 @@ class Fsm {
   void policy_fault(const std::string& reason);
 
   // Directly before sending: may the command of this cycle still leave? `newest` was read after the policy step.
-  // Damping needs only authority. FixStand and RL also need a fresh robot state and no stop, RL also a command that is
-  // not too old. If not, nothing is sent, and the next update() reacts. Only an expired RL command is reacted to here.
+  // Damping needs only authority. FixStand and RL also need a fresh robot state and no stop or exit. If not, nothing is
+  // sent, and the next update() reacts.
   bool may_publish(const FsmInput& newest);
 
   Mode mode() const { return mode_; }
@@ -88,7 +88,6 @@ class Fsm {
   bool exiting_ = false, lost_authority_ = false;
   std::int64_t mode_start_ns_ = 0, exit_start_ns_ = 0;
   std::int64_t foreign_at_start_ns_ = 0, not_released_at_start_ns_ = 0;
-  std::int64_t command_state_ns_ = 0;  // reception time of the LowState from which this cycle computes its command
   JointArray fixstand_start_q_{};
   std::vector<std::string> events_;
 };
