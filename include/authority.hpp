@@ -1,6 +1,7 @@
 // Control of the motors versus the robot's own motion controller (its "motion service"). Hardware mode only.
 // DDS lets any number of programs command the motors, so we have to find out ourselves whether we are the only one.
-// - release_motion_service(): once at the start, after the operator's HARDWARE and after all other start checks.
+// - release_motion_service(): once at the start, after the operator's HARDWARE and the start checks that come before
+//   it. Until the release, LowCmd may come from the motion service itself; afterwards none may come any more.
 // - MotionServiceMonitor: from then on the read-only CheckMode every 0.5 s, in a separate thread because the question
 //   blocks. A motion service that becomes active again is a loss of authority; it is never released a second time.
 // - return_motion_service(): once at a normal end (Select, Ctrl-C, SIGTERM, SIGHUP), after the last LowCmd.
@@ -41,8 +42,9 @@ std::string release_motion_service(const std::function<bool()>& abort_requested)
 // CheckMode; then at once Damp(), confirmed by GetFsmId == kDampFsmId while CheckMode still reports `mode`, at most
 // kServiceAttempts times; answers are polled every 0.1 s. The robot is put into damping and never into the walking
 // state it had before. Returns what happened, for the log. Throws with the reason if a step is not confirmed, a mode is
-// already active (it is left as it is), the active mode changes, or `rival_appeared` (a foreign LowCmd) becomes true:
-// then nothing else is selected and the operator must recover by hand. Only Controller::return_control() calls it. g1_diagnostics contains both functions
+// already active (it is left as it is), the active mode changes, or `rival_appeared` (a foreign LowCmd) is true right
+// before the selection; afterwards the service may send LowCmd itself. Then nothing else is selected and the operator
+// must recover by hand. Only Controller::return_control() calls it. g1_diagnostics contains both functions
 // unused (tests/test_no_sending_code.sh checks the calls).
 std::string return_motion_service(const std::string& mode, const std::function<bool()>& rival_appeared);
 

@@ -29,6 +29,9 @@ namespace g1 {
 enum class Mode { Passive, FixStand, RL, Silent };
 const char* to_string(Mode mode);
 
+// Start: no foreign LowCmd for this long [ns], after the release of the motion service. A reviewed safety value.
+inline constexpr std::int64_t kForeignQuietNs = 500'000'000;
+
 // Everything a decision depends on.
 struct FsmInput {
   std::int64_t now_ns = 0;  // taken after everything else, so that no age is negative
@@ -47,8 +50,9 @@ class Fsm {
   void start(const FsmInput& input);
 
   // The start checks alone: throws "start refused, nothing was sent: ..." if one fails. Hardware mode runs them once
-  // before the release of the motion service, without the motion service (`motion_service` false); start() runs all.
-  void check_start(const FsmInput& input, bool motion_service) const;
+  // before the release of the motion service (`after_release` false): neither the motion service nor LowCmd of others,
+  // which may be the service's own; start() runs all, after the release (hardware mode).
+  void check_start(const FsmInput& input, bool after_release) const;
 
   // The safety check and the transitions, once per cycle: faults first, then the operator's requests.
   void update(const FsmInput& input);

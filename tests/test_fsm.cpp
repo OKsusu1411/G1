@@ -105,7 +105,7 @@ void held_back_in_rl(const Change& fault, Mode expected) {
 }
 
 // The program cannot begin to send. The checks before the release of the motion service (check_start without it)
-// refuse the same, except a motion service that is not released yet.
+// refuse the same, except a motion service that is not released yet and a foreign LowCmd, which may be its own.
 void refused_start(const Change& change, const std::string& reason) {
   Bench bench(true);  // only for its healthy inputs
   Fsm fsm(with_mode(true));
@@ -115,7 +115,7 @@ void refused_start(const Change& change, const std::string& reason) {
   Fsm refused(with_mode(true));
   CHECK_REFUSED(refused.start(input), "start refused, nothing was sent: " + reason);
   CHECK(refused.take_events().empty());
-  if (reason == "motion service not confirmed released") {
+  if (reason == "motion service not confirmed released" || reason == "another LowCmd publisher") {
     refused.check_start(input, false);  // must not throw
   } else {
     CHECK_REFUSED(refused.check_start(input, false), "start refused, nothing was sent: " + reason);
@@ -361,6 +361,21 @@ int main() {
   refused_start([](auto& i) { i.authority.active_mode = "ai"; }, "motion service not confirmed released");
   refused_start([](auto& i) { i.authority.checked_ns = i.now_ns - 1001 * kMs; }, "motion service not confirmed released");
   refused_start([](auto& i) { i.last_foreign_ns = i.now_ns - 499 * kMs; }, "another LowCmd publisher");
+  refused_start([](auto& i) { i.last_foreign_ns = i.now_ns; }, "another LowCmd publisher");
+  {  // before the release: the motion service's own LowCmd stream, with the service still active, does not stop it
+    Bench bench(true);
+    Fsm fsm(with_mode(true));
+    FsmInput input = bench.healthy();
+    input.last_foreign_ns = input.now_ns;
+    input.authority.active_mode = "ai";
+    fsm.check_start(input, false);  // must not throw
+    CHECK_REFUSED(fsm.check_start(input, true), "motion service not confirmed released");
+    input.authority.active_mode.clear();
+    CHECK_REFUSED(fsm.check_start(input, true), "another LowCmd publisher");  // released, but LowCmd goes on
+    input.last_foreign_ns = input.now_ns - kForeignQuietNs;
+    fsm.start(input);  // it has stopped
+    CHECK(fsm.mode() == Mode::FixStand);
+  }
   {  // events that were over in time are only remembered; a new one after the start is a loss of authority
     for (bool foreign : {true, false}) {
       Bench bench(true);

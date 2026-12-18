@@ -1,7 +1,9 @@
 // Release, monitor and return of the motion service, against fake motion_switcher and locomotion ("sport") services
 // on DDS domain 1 / lo. Argument: release or return.
 // The fake motion service answers CheckMode with the first of its active modes, or with an error; each ReleaseMode
-// removes one mode, after a delay; SelectMode makes the selected mode the active one, if selection works.
+// removes one mode, after a delay; SelectMode makes the selected mode the active one, if selection works. On request it
+// sends LowCmd at 1 kHz while a mode is active, as the robot's motion service was seen to do. A CommandPublisher
+// notices foreign LowCmd, as in the controller.
 #include <chrono>
 #include <cstdio>
 #include <deque>
@@ -18,6 +20,8 @@
 
 #include "authority.hpp"
 #include "check.hpp"
+#include "command_publisher.hpp"
+#include "fsm.hpp"
 #include "io.hpp"
 
 using namespace g1;
@@ -49,6 +53,15 @@ class FakeMotionService : public unitree::robot::Server {
     releases_ = 0;
     selected_.clear();
     selects_work_ = true;
+    sends_lowcmd_ = false;
+  }
+  void sends_lowcmd() {  // from now on LowCmd at 1 kHz while a mode is active
+    const std::lock_guard<std::mutex> lock(mutex_);
+    sends_lowcmd_ = true;
+  }
+  bool sending() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return sends_lowcmd_ && !modes_.empty();
   }
   void selection_fails() {
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -85,11 +98,14 @@ class FakeMotionService : public unitree::robot::Server {
     return 0;
   }
   int32_t select_mode(const std::string& parameter, std::string& data) {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    b2::JsonizeModeName request;
-    unitree::common::FromJsonString(parameter, request);
-    selected_.push_back(request.name);
-    if (selects_work_) modes_ = {request.name};
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      b2::JsonizeModeName request;
+      unitree::common::FromJsonString(parameter, request);
+      selected_.push_back(request.name);
+      if (selects_work_) modes_ = {request.name};
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // answers late: its LowCmd is already on the way
     data = "{}";
     return 0;
   }
@@ -104,6 +120,7 @@ class FakeMotionService : public unitree::robot::Server {
   int releases_ = 0;
   std::vector<std::string> selected_;
   bool selects_work_ = true;
+  bool sends_lowcmd_ = false;
 };
 
 // The robot's locomotion service: GetFsmId and SetFsmId (Damp() = SetFsmId(1)).
@@ -171,12 +188,43 @@ class FakeLocoService : public unitree::robot::Server {
   std::function<void()> on_get_ = [] {};
 };
 
+// Never destroyed: the SDK keeps using them.
 FakeMotionService& start_motion_service() {
-  auto& service = *new FakeMotionService;  // never destroyed: the SDK keeps using it
+  auto& service = *new FakeMotionService;
   service.Init();
   service.Start(false);
+  auto& lowcmd = *new unitree::robot::ChannelPublisher<LowCmdMsg>(kLowCmdTopic);
+  lowcmd.InitChannel();
+  std::thread([&service, &lowcmd] {
+    while (true) {
+      if (service.sending()) lowcmd.Write(LowCmdMsg{});
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }).detach();
   return service;
 }
+
+// Another program that commands the motors, at 1 kHz while `on`.
+std::atomic<bool>& start_other_program() {
+  auto& on = *new std::atomic<bool>{false};
+  auto& lowcmd = *new unitree::robot::ChannelPublisher<LowCmdMsg>(kLowCmdTopic);
+  lowcmd.InitChannel();
+  std::thread([&on, &lowcmd] {
+    while (true) {
+      if (on) lowcmd.Write(LowCmdMsg{});
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }).detach();
+  return on;
+}
+
+CommandPublisher& start_observer() {  // the controller's view of foreign LowCmd
+  auto& observer = *new CommandPublisher;
+  observer.start();
+  return observer;
+}
+
+std::int64_t quiet_ns(const CommandPublisher& observer) { return now_ns() - observer.last_foreign_ns(); }
 
 // ------------------------------------------------------------------------------------------------------------ release
 void release() {
@@ -204,9 +252,9 @@ void release() {
   CHECK_REFUSED(release_motion_service(never), "motion service stopped answering after ReleaseMode");
   CHECK(service.releases() == 1);
 
-  // An abort (stop, exit, another LowCmd publisher) before the first ReleaseMode: none is sent
+  // An abort (stop, exit) before the first ReleaseMode: none is sent
   service.set({"ai"}, true, std::chrono::milliseconds(0));
-  CHECK_REFUSED(release_motion_service([] { return true; }), "release aborted (stop, exit or another LowCmd publisher), motion service not released");
+  CHECK_REFUSED(release_motion_service([] { return true; }), "release aborted (stop or exit), motion service not released");
   CHECK(service.releases() == 0);
 
   // An abort while waiting for the first ReleaseMode to take effect: no second one, the wait ends early
@@ -214,7 +262,7 @@ void release() {
   const auto abort_at = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   const auto aborted_start = std::chrono::steady_clock::now();
   CHECK_REFUSED(release_motion_service([abort_at] { return std::chrono::steady_clock::now() > abort_at; }),
-                "release aborted (stop, exit or another LowCmd publisher) during the release, the robot may be limp");
+                "release aborted (stop or exit) during the release, the robot may be limp");
   CHECK(service.releases() == 1);
   CHECK(std::chrono::steady_clock::now() - aborted_start < std::chrono::seconds(3));
 
@@ -227,6 +275,28 @@ void release() {
   service.set({"ai"}, true, std::chrono::milliseconds(2000));
   CHECK(release_motion_service(never) == "ai");
   CHECK(service.releases() == 1);
+
+  // The service sends LowCmd while it is active, as on the robot: the release goes on (the controller aborts it only for
+  // a stop or an exit), and afterwards the LowCmd has stopped for longer than the start check after the release needs
+  // (2 s listen in Controller::start)
+  auto& observer = start_observer();
+  service.set({"ai"}, true, std::chrono::milliseconds(1000));
+  service.sends_lowcmd();
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK(quiet_ns(observer) < 100'000'000);  // seen as foreign
+  CHECK(release_motion_service(never) == "ai");
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+  CHECK(quiet_ns(observer) >= kForeignQuietNs);
+
+  // Another program sends as well: after the release its LowCmd goes on, so the start check after it refuses
+  auto& other_program = start_other_program();
+  service.set({"ai"}, true, std::chrono::milliseconds(0));
+  service.sends_lowcmd();
+  other_program = true;
+  CHECK(release_motion_service(never) == "ai");
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+  CHECK(quiet_ns(observer) < kForeignQuietNs);
+  other_program = false;
 
   // Two modes on top of each other: two releases
   service.set({"ai", "normal"}, true, std::chrono::milliseconds(0));
@@ -310,15 +380,30 @@ void give_back() {
   CHECK_REFUSED(return_motion_service("ai", [] { return true; }), "another LowCmd publisher appeared during the return");
   CHECK(service.selected().empty() && loco.requested().empty());
 
-  // A foreign LowCmd after the first Damp: ends the wait early, no second Damp
+  // The selected service sends LowCmd again, as expected on the robot: not taken for another program, damping follows.
+  // The rival test is the controller's: a foreign LowCmd since the last cycle.
+  auto& observer = start_observer();
+  std::this_thread::sleep_for(milliseconds(300));
   service.set({}, true, milliseconds(0));
-  loco.set(500, false);
-  std::atomic<bool> rival{false};
-  loco.on_set([&rival] { rival = true; });
-  const auto rival_start = std::chrono::steady_clock::now();
-  CHECK_REFUSED(return_motion_service("ai", [&rival] { return rival.load(); }),
+  service.sends_lowcmd();
+  loco.set(500, true);
+  loco.on_set([] { std::this_thread::sleep_for(milliseconds(50)); });  // also during the Damp
+  const std::int64_t foreign_before = observer.last_foreign_ns();
+  const auto foreign_since = [&observer, foreign_before] { return observer.last_foreign_ns() != foreign_before; };
+  CHECK(return_motion_service("ai", foreign_since).find("control returned to the motion service (ai), damping") == 0);
+  CHECK(loco.requested() == damp && foreign_since());  // it did send during the return
+
+  // Another program sends before the selection: nothing selected
+  auto& other_program = start_other_program();
+  service.set({}, true, milliseconds(0));
+  loco.set(0, true);
+  const std::int64_t quiet_before = observer.last_foreign_ns();
+  other_program = true;
+  std::this_thread::sleep_for(milliseconds(100));
+  CHECK_REFUSED(return_motion_service("ai", [&observer, quiet_before] { return observer.last_foreign_ns() != quiet_before; }),
                 "another LowCmd publisher appeared during the return");
-  CHECK(loco.requested() == damp && std::chrono::steady_clock::now() - rival_start < std::chrono::seconds(2));
+  CHECK(service.selected().empty() && loco.requested().empty());
+  other_program = false;
 
   // Someone changes the motion mode after the first Damp: detected, no second Damp, no success
   service.set({}, true, milliseconds(0));

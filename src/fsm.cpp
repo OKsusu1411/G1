@@ -6,13 +6,12 @@
 
 namespace g1 {
 
-// Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs (io.hpp),
-// kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (command_publisher.cpp).
+// Reviewed safety values: a change needs its own evidence and review. See also kForeignQuietNs (fsm.hpp),
+// kStateTimeoutNs (io.hpp), kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (command_publisher.cpp).
 constexpr std::int64_t kMs = 1'000'000;                     // [ns]
 constexpr double kMaxTiltRad = 1;                           // FixStand and RL: more tilt than this is a fault
 constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose
 constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
-constexpr std::int64_t kForeignQuietNs = 500 * kMs;         // start: no foreign LowCmd for this long
 
 const char* to_string(Mode mode) {
   switch (mode) {
@@ -28,7 +27,7 @@ const char* to_string(Mode mode) {
 
 // The times of the last foreign command and of the last answer "not released" are remembered: from now on any later one
 // is a loss of authority.
-void Fsm::check_start(const FsmInput& input, bool motion_service) const {
+void Fsm::check_start(const FsmInput& input, bool after_release) const {
   const auto refuse_start = [](const std::string& reason) {
     throw std::runtime_error("start refused, nothing was sent: " + reason);
   };
@@ -36,7 +35,10 @@ void Fsm::check_start(const FsmInput& input, bool motion_service) const {
   const std::string problem = state_problem(input);
   if (!problem.empty()) refuse_start("LowState: " + problem);
   if (input.requests.stop) refuse_start("stop is pressed");
-  if (motion_service && !motion_service_released(input)) refuse_start("motion service not confirmed released");
+  if (!after_release) return;
+  // Before the release a LowCmd may come from the motion service itself (seen on the robot: about 1 kHz while mode "ai"
+  // is active, also in zero torque). Whoever sends it, it must have stopped once the service is released.
+  if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) refuse_start("another LowCmd publisher");
 }
 

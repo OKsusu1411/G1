@@ -57,15 +57,16 @@ void Controller::start() {
   };
   StateSnapshot robot = listen();
 
-  // Hardware mode: control is taken only when everything else is ready and all other start checks pass. A stop, an
-  // exit or a new foreign LowCmd ends the release. Then the motion service is watched, and all checks are made again
-  // after another listen.
+  // Hardware mode: control is taken only when everything else is ready and the start checks pass, except the motion
+  // service and foreign LowCmd: the service may send LowCmd itself until it is released. A stop or an exit ends the
+  // release. Then the motion service is watched, and all checks are made again after another listen: by then every
+  // foreign LowCmd must have stopped.
   if (config_.hardware) {
     const FsmInput checked = set_fsm(robot);
     fsm_.check_start(checked, false);
-    const auto abort_requested = [this, foreign_ns = checked.last_foreign_ns] {  // the value that passed the check
+    const auto abort_requested = [this] {
       const StateSnapshot now = reader_.peek();  // the button flags stay set until the next read()
-      return exit_requested_ || now.stop_pressed || now.exit_pressed || publisher_.last_foreign_ns() != foreign_ns;
+      return exit_requested_ || now.stop_pressed || now.exit_pressed;
     };
     released_mode_ = release_motion_service(abort_requested);
     const std::string line = released_mode_.empty() ? "g1_ctrl: motion service already released\n"
@@ -170,7 +171,8 @@ std::string Controller::return_control() {
   if (fsm_.lost_authority()) return "control not returned: authority was lost";
   if (!config_.hardware) return "simulation: no control to return";
   if (released_mode_.empty()) return "control not returned: no motion mode was active at the start, the robot stays limp";
-  // Authority can also change after the last cycle: asked again now, and a foreign LowCmd during the return ends it.
+  // Authority can also change after the last cycle: asked again now, and a foreign LowCmd before the selection ends the
+  // return.
   const FsmInput now = set_fsm(reader_.peek());
   const std::string rival = fsm_.authority_problem(now);
   if (!rival.empty()) throw std::runtime_error("authority lost after the last command (" + rival + "), nothing selected");
