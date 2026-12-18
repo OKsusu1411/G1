@@ -1,7 +1,7 @@
 # Unitree G1 23-DoF (machine type 10): configuration of the onboard controller.
 #
-# Everything below "Control" comes from the training of the policy. Do not tune it. The controller does NOT compare this
-# file with the training, only the tests do: run them after every change and for every new policy. See docs/policy.md.
+# Everything below "Control" comes from the training of the policy. Do not tune it. Neither the controller nor the tests
+# compare this file with the training: check a new policy or changed values in simulation. See docs/policy.md.
 # Machine type and motor slots are in the code (io.hpp, types.hpp), safety limits in fsm.cpp.
 
 mode: sim                     # sim: simulator on this computer, DDS domain 1 on lo. hw: THE ROBOT, after confirmation
@@ -37,7 +37,7 @@ joint_damping: [              # kd [N m s/rad]
   0.90722287, 0.90722287, 0.90722287, 0.90722287, 0.90722287]         # right arm
 
 # ---------------------------------------------------------------------------------------------------------- Policy
-policy_path: ../checkpoint/agent_92000_mode10.onnx     # relative to this file; not in the repository
+policy_path: ../checkpoint/agent_92000.onnx            # relative to this file
 history_length: 5             # earlier frames in the observation; zeros at RL entry
 action_scale: 0.5             # target = default_joint_pos + action_scale * action
 gait_phase_period_s: 1.0
