@@ -61,8 +61,9 @@ void Controller::start() {
   // exit or a new foreign LowCmd ends the release. Then the motion service is watched, and all checks are made again
   // after another listen.
   if (config_.hardware) {
-    fsm_.check_start(set_fsm(robot), false);
-    const auto abort_requested = [this, foreign_ns = publisher_.last_foreign_ns()] {
+    const FsmInput checked = set_fsm(robot);
+    fsm_.check_start(checked, false);
+    const auto abort_requested = [this, foreign_ns = checked.last_foreign_ns] {  // the value that passed the check
       const StateSnapshot now = reader_.peek();  // the button flags stay set until the next read()
       return exit_requested_ || now.stop_pressed || now.exit_pressed || publisher_.last_foreign_ns() != foreign_ns;
     };
