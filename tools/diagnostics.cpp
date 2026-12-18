@@ -53,7 +53,10 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
   if (received == 0) return;
 
-  line(verdict(newest.mode_machine() == g1::kModeMachine), "machine type", "mode_machine %d, expected %d",
+  // LowCmd carries kModeMachine. The Unitree SDK (dds_wrapper g1_pub.h) and its examples send the received value;
+  // whether the robot accepts another one is not known. A G1 23-DoF reports 4, also one that is type 10 in the app.
+  line(verdict(newest.mode_machine() == g1::kModeMachine), "machine type",
+       "LowState mode_machine %d, g1_ctrl sends %d in LowCmd (the SDK sends the received value)",
        int{newest.mode_machine()}, int{g1::kModeMachine});
   line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
        int{newest.mode_pr()}, int{g1::kModePr});
@@ -102,7 +105,7 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   // The raw packet, too: whether it shows that the gamepad is switched off has to be found out on the robot.
   const g1::Gamepad& pad = robot.gamepad;
   line("info", "gamepad", "buttons seen 0x%04x%s, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen,
-       robot.stop_pressed ? ", L2 + B seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
+       robot.stop_pressed ? ", emergency stop (L2 + F1 + B) seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
   std::string packet;
   for (const std::uint8_t byte : newest_valid.wireless_remote()) {
     char hex[4];
@@ -118,8 +121,17 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
          robot.state.q[i], robot.state.dq[i]);
   }
 
-  line(verdict(commands == 0), "LowCmd", "%llu messages from a program that commands the motors",
-       static_cast<unsigned long long>(commands));
+  // While the motion service is active, LowCmd may be its own (seen on the robot: about 1 kHz with mode "ai"). Who sends
+  // it cannot be seen here; g1_ctrl starts only if every LowCmd has stopped after the release.
+  const bool service_active = hardware && service.answered && g1::now_ns() - service.checked_ns <= g1::kAuthorityMaxAgeNs &&
+                              !service.active_mode.empty();
+  if (commands > 0 && service_active) {
+    line("info", "LowCmd", "%llu messages while the motion service is active (it may send them; they must stop after the "
+         "release)", static_cast<unsigned long long>(commands));
+  } else {
+    line(verdict(commands == 0), "LowCmd", "%llu messages from a program that commands the motors",
+         static_cast<unsigned long long>(commands));
+  }
   if (!hardware) {
     line("info", "motion service", "not asked in simulation");
   } else if (!service.answered || g1::now_ns() - service.checked_ns > g1::kAuthorityMaxAgeNs) {
