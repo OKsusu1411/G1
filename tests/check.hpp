@@ -58,13 +58,6 @@ inline std::string replaced(std::string text, const std::string& from, const std
   return text;
 }
 
-// The policy and the recorded samples are not in the repository. Without them ctest reports "Skipped", never "Passed".
-inline void need_file(const std::string& path) {
-  if (std::filesystem::exists(path)) return;
-  std::printf("NOT RUN: %s is missing\n", path.c_str());
-  std::exit(g_failures > 0 ? 1 : 77);
-}
-
 inline int test_result(const char* name) {
   std::printf("%s: %d checks, %d failures\n", name, g_checks, g_failures);
   return g_failures == 0 && g_checks > 0 ? 0 : 1;

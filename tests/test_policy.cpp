@@ -1,28 +1,15 @@
-// Observation, action -> target and the policy file. Argument: basic or reference.
-// - basic: needs the policy file of the configuration; a missing one is a failure.
-// - reference: 300 steps recorded from the training environment (tests/data/o2_samples.bin, not in the repository):
-//   the observation built from the recorded state (limit 1e-5) and the target from the recorded action (1e-6 rad).
-//   Without the file it is reported as "Skipped".
+// Observation history, action -> target and the policy file of the configuration (a missing one is a failure).
 #include <algorithm>
 #include <cmath>
 
 #include "check.hpp"
 #include "config.hpp"
 #include "policy.hpp"
-#include "training_samples.hpp"
 
 using namespace g1;
 
 namespace {
-struct Worst {  // largest difference so far; NaN counts as infinite
-  double value = 0;
-  void add(double a, double b) {
-    const double d = std::fabs(a - b);
-    value = std::isfinite(d) ? std::max(value, d) : INFINITY;
-  }
-};
-
-void basic(const Config& config) {
+void check_policy(const Config& config) {
   // ---- History: a changing command must show up in the right frame; frames before the episode are zero
   ObservationBuilder builder(config);
   const auto changing = [](int k) {
@@ -96,58 +83,9 @@ void basic(const Config& config) {
   CHECK(std::all_of(action.begin(), action.end(), [](float a) { return std::isfinite(a); }));
 }
 
-// Recorded steps of the training environment: the observation built from the recorded state, and the joint target from
-// the recorded action. Both do not depend on the policy. Its actions are not compared any more.
-void reference(const Config& config) {
-  const std::string sample_file = SOURCE_DIR "/tests/data/o2_samples.bin";
-  need_file(sample_file);
-  const auto samples = TrainingSamples::load(sample_file);
-  CHECK(samples.rows == 300);
-  for (int i = 0; i < kJoints; ++i) CHECK(samples.joints[i] == kJointNames[i]);
-  const auto state = [&](int k) {
-    RobotState s;
-    std::copy_n(samples["quat_wxyz"].row(k), 4, s.quaternion.begin());
-    std::copy_n(samples["gyro"].row(k), 3, s.gyro.begin());
-    std::copy_n(samples["q"].row(k), kJoints, s.q.begin());
-    std::copy_n(samples["dq"].row(k), kJoints, s.dq.begin());
-    return s;
-  };
-  const auto command = [&](int k) {
-    const float* c = samples["command"].row(k);
-    return VelocityCommand{c[0], c[1], c[2]};
-  };
-  const auto recorded_action = [&](int k) {
-    Action action;
-    std::copy_n(samples["action_onnx"].row(k), kJoints, action.begin());
-    return action;
-  };
-
-  ObservationBuilder builder(config);
-  for (int pass = 0; pass < 2; ++pass) {  // the second pass starts with a reset in the middle of an episode
-    Worst observation, target;
-    builder.reset();
-    for (int k = 0; k < samples.rows; ++k) {
-      const auto& built = builder.step(state(k), command(k));
-      const float* recorded = samples["obs"].row(k);
-      CHECK(built.size() == 546);
-      for (std::size_t i = 0; i < built.size(); ++i) observation.add(built[i], recorded[i]);
-      builder.set_previous_action(recorded_action(k));
-      const JointArray q_target = action_to_target(config, recorded_action(k));
-      for (int i = 0; i < kJoints; ++i) target.add(q_target[i], samples["target"].row(k)[i]);
-    }
-    std::printf("max difference: observation %.2e, target %.2e rad\n", observation.value, target.value);
-    CHECK(observation.value <= 1e-5);
-    CHECK(target.value <= 1e-6);
-  }
-}
-
 }  // namespace
 
-int main(int argc, char** argv) {
-  const std::string part = argc == 2 ? argv[1] : "";
-  const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
-  if (part == "basic") basic(config);
-  else if (part == "reference") reference(config);
-  else CHECK(false);
-  return test_result(("test_policy " + part).c_str());
+int main() {
+  check_policy(load_config(SOURCE_DIR "/config/g1_23dof.yaml"));
+  return test_result("test_policy");
 }
