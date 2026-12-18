@@ -14,9 +14,9 @@ using g1::Config;
 
 const std::string kFile = SOURCE_DIR "/config/g1_23dof.yaml";
 
-// Loads the file with one text replaced.
-Config with(const std::string& from, const std::string& to) {
-  const std::string path = write_file("g1_test_config.yaml", replaced(read_file(kFile), from, to));
+// Loads the file with one text replaced (`text`: instead of the file).
+Config with(const std::string& from, const std::string& to, const std::string& text = read_file(kFile)) {
+  const std::string path = write_file("g1_test_config.yaml", replaced(text, from, to));
   struct Remove {
     const std::string& path;
     ~Remove() { std::filesystem::remove(path); }
@@ -44,7 +44,13 @@ int main() {
   for (const std::string wrong : {"", "HW", "hardware", "true", "[hw]"}) {
     CHECK_REFUSED(with("\nmode: sim ", "\nmode: " + wrong + " "), "config: mode");
   }
-  CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw "), "needs a network_interface");
+  // The robot's interface may stay in the file (simulation ignores it); without one, mode hw is refused.
+  const std::string file = read_file(kFile);
+  const std::string no_interface =
+      config.network_interface.empty()
+          ? file
+          : replaced(file, "\nnetwork_interface: \"" + config.network_interface + "\"", "\nnetwork_interface: \"\"");
+  CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw ", no_interface), "needs a network_interface");
 
   // ---- Mistakes in the file
   CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "/nonexistent.yaml");
