@@ -94,8 +94,8 @@ std::string return_motion_service(const std::string& mode, const std::function<b
   std::string last;
   const auto mode_changed = [&] { return !ask_mode(switcher, active) || active != mode; };
   for (int attempt = 1; attempt <= kServiceAttempts; ++attempt) {
-    no_rival();
     if (attempt > 1 && mode_changed()) fail("the active motion mode changed to '" + active + "' during the return");
+    no_rival();  // after the blocking question, right before the Damp
     loco.SetTimeout(5.0F);
     const int32_t damped = loco.Damp();
     bool changed = false;
