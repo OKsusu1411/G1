@@ -123,6 +123,25 @@ void write_header(std::FILE* file) {
   write_line(file, header);
 }
 
+// Print the raw button bytes, decoded buttons and analog axes.
+void print_gamepad(const g1::Io& io) {
+  const auto& bytes = io.get_low_state().wireless_remote();
+  const g1::GamepadData& gamepad = io.get_gamepad();
+
+  std::printf("\n[Gamepad] \nbyte[2]=0x%02X byte[3]=0x%02X\n",
+              static_cast<unsigned int>(bytes[2]),
+              static_cast<unsigned int>(bytes[3]));
+  for (std::size_t index = 0; index < gamepad.buttons.size(); ++index) {
+    std::printf("  byte[%zu] bit[%zu] %-6s = %d\n",
+                2 + index / 8, index % 8, button_columns[index],
+                static_cast<int>(gamepad.buttons[index]));
+  }
+  std::printf("  Left stick  lx=%+.6f ly=%+.6f\n", gamepad.lx, gamepad.ly);
+  std::printf("  Right stick rx=%+.6f ry=%+.6f\n", gamepad.rx, gamepad.ry);
+  std::printf("  l2_axis = %+.6f\n", gamepad.l2);
+  std::fflush(stdout);
+}
+
 // Write one row from the latest I/O snapshots.
 void write_row(std::FILE* file, const g1::Io& io,
               std::chrono::steady_clock::time_point sample_time) {
@@ -236,6 +255,7 @@ int main(int argc, char** argv) {
     while (true) {
       if (io.update()) {
         write_row(file, io, std::chrono::steady_clock::now());
+        print_gamepad(io);
       }
 
       next_sample += log_period;
