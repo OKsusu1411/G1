@@ -1,6 +1,8 @@
 // The whole control loop against a fake robot, over real DDS on domain 1 / lo. One scenario per start:
 //   test_loopback normal|start_checks|policy_faults|state_faults|foreign_command|gamepad|stop_during_inference|blocked_terminal|blocked_pipe
 // The fake robot sends LowState with a gamepad packet at 500 Hz and records every LowCmd. The inference is a function of the test.
+//   test_loopback timing   (not in ctest, about 80 s): the same with the real policy (OnnxRunner), FixStand 10 s and
+//   RL 60 s; prints LowCmd intervals and inference times. Simulation only, like every scenario here.
 #include <fcntl.h>
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 #include "command_publisher.hpp"
 #include "config.hpp"
 #include "controller.hpp"
+#include "policy.hpp"
 #include "robot_message.hpp"
 
 using namespace g1;
@@ -45,6 +48,8 @@ struct World {
   std::atomic<bool> inferring{false};
   std::atomic<float> vx{0}, wz{0};     // velocity command in the newest observation
   std::atomic<int> episode_starts{0};  // observations as after a reset: empty history
+  OnnxRunner* onnx = nullptr;          // timing: the real policy instead of the test's function
+  std::vector<std::pair<std::int64_t, double>> inferences_ms;  // timing: start [ns] and duration of each inference
   unitree::robot::ChannelPublisher<LowStateMsg> state{kLowStateTopic};
   unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
   unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
@@ -123,6 +128,13 @@ struct World {
   // Marks the left elbow with a target that no other mode produces.
   Action infer(const std::vector<float>& observation) {
     ++inferences;
+    if (onnx != nullptr) {
+      const std::int64_t start = now_ns();
+      const Action action = onnx->run(observation);
+      const std::lock_guard<std::mutex> lock(mutex);
+      inferences_ms.emplace_back(start, static_cast<double>(now_ns() - start) * 1e-6);
+      return action;
+    }
     const bool empty = std::all_of(observation.begin() + 44, observation.begin() + 264, [](float v) { return v == 0; });
     episode_starts += empty ? 1 : 0;
     vx = observation[6];  // see policy.hpp
@@ -367,6 +379,65 @@ void foreign_command(World& world) {
   CHECK(world.controller.load()->return_control() == "control not returned: authority was lost");
 }
 
+// Count, mean, 99th percentile and largest value [ms]; the 0.5 s after a change of mode are left out.
+struct Stats {
+  std::size_t count = 0;
+  double mean = 0, p99 = 0, max = 0;
+};
+Stats stats(std::vector<double> values) {
+  Stats s;
+  s.count = values.size();
+  if (values.empty()) return s;
+  std::sort(values.begin(), values.end());
+  for (double v : values) s.mean += v / static_cast<double>(values.size());
+  s.p99 = values[static_cast<std::size_t>(std::ceil(0.99 * static_cast<double>(values.size()))) - 1];
+  s.max = values.back();
+  return s;
+}
+void print(const char* what, const Stats& s) {
+  std::printf("%-32s %6zu samples, mean %6.2f ms, p99 %6.2f ms, max %6.2f ms\n", what, s.count, s.mean, s.p99, s.max);
+}
+
+void timing(World& world) {
+  constexpr std::int64_t kSettleNs = 500'000'000;
+  const std::int64_t fixstand_start = now_ns();
+  wait_ms(10000);
+  world.press({Button::R1, Button::X});
+  const std::int64_t rl_start = now_ns();
+  wait_ms(60000);
+  const std::int64_t rl_end = now_ns();
+  const auto intervals = [&world](std::int64_t from, std::int64_t to) {  // between commands of the controller
+    std::vector<double> values;
+    std::int64_t previous = 0;
+    for (const auto& command : world.since(0)) {
+      if (command.message.motor_cmd()[0].kd() <= 0 || command.time_ns < from || command.time_ns >= to) continue;
+      if (previous != 0) values.push_back(static_cast<double>(command.time_ns - previous) * 1e-6);
+      previous = command.time_ns;
+    }
+    return values;
+  };
+  std::vector<double> inference;
+  double first_inference = 0;
+  {
+    const std::lock_guard<std::mutex> lock(world.mutex);
+    if (!world.inferences_ms.empty()) first_inference = world.inferences_ms.front().second;
+    for (const auto& [start, ms] : world.inferences_ms) {
+      if (start >= rl_start + kSettleNs && start < rl_end) inference.push_back(ms);
+    }
+  }
+  const Stats fixstand = stats(intervals(fixstand_start + kSettleNs, rl_start));
+  const Stats rl = stats(intervals(rl_start + kSettleNs, rl_end));
+  std::printf("LowCmd intervals at the fake robot (loopback, not the robot's network; limit p99 11 ms):\n");
+  print("  FixStand", fixstand);
+  print("  RL", rl);
+  std::printf("inference (OnnxRunner::run), first one %.2f ms:\n", first_inference);
+  print("  RL", stats(inference));
+  std::printf("the controller's counters follow below (limits: deadline misses 0.1 %% of the cycles, write errors 0)\n");
+  CHECK(fixstand.count > 900 && rl.count > 5900 && inference.size() > 5900);  // FixStand 9.5 s, RL 59.5 s at 100 Hz
+  CHECK(fixstand.p99 <= 11 && rl.p99 <= 11);
+  world.exit();
+}
+
 void stop_during_inference(World& world) {
   world.to_rl();
   world.inference_ms = 8;
@@ -488,6 +559,7 @@ int main(int argc, char** argv) {
   const bool blocked = name == "blocked_terminal" || name == "blocked_pipe";
   const int original_output = blocked ? block_output(name == "blocked_terminal") : STDOUT_FILENO;
   auto& world = *new World;
+  if (name == "timing") world.onnx = new OnnxRunner(world.config);
   std::thread pose_change;  // normal: another pose after the first look of the start checks (1.5 s) and before the end
   if (name == "normal") pose_change = std::thread([&world] { wait_ms(1700); world.joint_q = -0.1F; });
   if (name != "start_checks") CHECK(world.start().empty());
@@ -500,6 +572,7 @@ int main(int argc, char** argv) {
   else if (name == "gamepad") gamepad(world);
   else if (name == "stop_during_inference") stop_during_inference(world);
   else if (blocked) blocked_output(world);
+  else if (name == "timing") timing(world);
   else CHECK(false);
   dup2(original_output, STDOUT_FILENO);
   if (world.loop_ended) std::printf("%s", world.controller.load()->report().c_str());

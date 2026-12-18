@@ -53,7 +53,7 @@ int main() {
   CHECK_REFUSED(with("\nmode: sim ", "\nmode: hw ", no_interface), "needs a network_interface");
 
   // ---- Mistakes in the file
-  CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "/nonexistent.yaml");
+  CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "bad file");  // yaml-cpp 0.6 (Ubuntu 20.04) names no path
   CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.0, 1.5"), "yaml-cpp: error at line");
   CHECK_REFUSED(with("control_frequency_hz: 100", "control_frequency_hz: 50"), "100 Hz");
   for (const auto& key : keys) CHECK_REFUSED(with("\n" + key + ":", "\nx_" + key + ":"), "config: " + key + ": ");

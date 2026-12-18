@@ -10,10 +10,13 @@ function(g1_run name)  # NAME PROGRAM [ARGUMENT...]
   set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
 endfunction()
 
-foreach(name test_config test_console test_gamepad test_policy test_fsm)
+foreach(name test_config test_console test_gamepad test_fsm)
   g1_test(${name})
   g1_run(${name} $<TARGET_FILE:${name}>)
 endforeach()
+g1_test(test_policy)
+g1_run(test_policy $<TARGET_FILE:test_policy> basic)  # fails without the policy file
+g1_run(test_policy_reference $<TARGET_FILE:test_policy> reference)  # "Skipped" without the recorded training steps
 
 # These use DDS domain 1 on lo, one at a time.
 g1_test(test_io)

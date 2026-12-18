@@ -1,5 +1,8 @@
-// Observation, inference and action against 300 steps recorded from the training environment.
-// Limits: observation 1e-5, action from the same observation 1e-5, target 1e-6 rad, whole chain 1e-4.
+// Observation, action -> target and the policy file. Argument: basic or reference.
+// - basic: needs the policy file of the configuration; a missing one is a failure.
+// - reference: 300 steps recorded from the training environment (tests/data/o2_samples.bin, not in the repository):
+//   the observation built from the recorded state (limit 1e-5) and the target from the recorded action (1e-6 rad).
+//   Without the file it is reported as "Skipped".
 #include <algorithm>
 #include <cmath>
 
@@ -18,11 +21,8 @@ struct Worst {  // largest difference so far; NaN counts as infinite
     value = std::isfinite(d) ? std::max(value, d) : INFINITY;
   }
 };
-}  // namespace
 
-int main() {
-  const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
-
+void basic(const Config& config) {
   // ---- History: a changing command must show up in the right frame; frames before the episode are zero
   ObservationBuilder builder(config);
   const auto changing = [](int k) {
@@ -67,7 +67,11 @@ int main() {
 
   // ---- The policy file
   // Which policy it is, is not checked: any network with these tensors is accepted (researcher's decision, 2026-12-18).
-  need_file(config.policy_path);
+  if (!std::filesystem::exists(config.policy_path)) {
+    CHECK(false);
+    std::printf("the policy file %s is missing\n", config.policy_path.c_str());
+    return;
+  }
   odd = config;
   odd.policy_path = "/nonexistent.onnx";
   CHECK_REFUSED(OnnxRunner(odd), "nonexistent.onnx");
@@ -88,9 +92,13 @@ int main() {
   std::filesystem::remove(odd.policy_path);
   OnnxRunner onnx(config);
   CHECK_REFUSED(onnx.run(std::vector<float>(545)), "invalid dimensions for input");
+  const Action action = onnx.run(std::vector<float>(546));
+  CHECK(std::all_of(action.begin(), action.end(), [](float a) { return std::isfinite(a); }));
+}
 
-  // ---- Recorded steps of the training environment: the observation built from the recorded state, and the joint
-  // target from the recorded action. Both do not depend on the policy. Its actions are not compared any more.
+// Recorded steps of the training environment: the observation built from the recorded state, and the joint target from
+// the recorded action. Both do not depend on the policy. Its actions are not compared any more.
+void reference(const Config& config) {
   const std::string sample_file = SOURCE_DIR "/tests/data/o2_samples.bin";
   need_file(sample_file);
   const auto samples = TrainingSamples::load(sample_file);
@@ -114,6 +122,7 @@ int main() {
     return action;
   };
 
+  ObservationBuilder builder(config);
   for (int pass = 0; pass < 2; ++pass) {  // the second pass starts with a reset in the middle of an episode
     Worst observation, target;
     builder.reset();
@@ -130,5 +139,15 @@ int main() {
     CHECK(observation.value <= 1e-5);
     CHECK(target.value <= 1e-6);
   }
-  return test_result("test_policy");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const std::string part = argc == 2 ? argv[1] : "";
+  const Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
+  if (part == "basic") basic(config);
+  else if (part == "reference") reference(config);
+  else CHECK(false);
+  return test_result(("test_policy " + part).c_str());
 }
