@@ -38,6 +38,7 @@ struct World {
   std::array<std::uint8_t, 40> gamepad{};  // what the fake robot sends
   std::atomic<bool> robot_on{true}, corrupt{false};  // corrupt: every message with a wrong CRC
   std::atomic<bool> mixed{false};  // a message with a wrong CRC 1 ms after every valid one
+  std::atomic<float> joint_q{0.2F};  // every joint of the fake robot [rad]
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
   std::atomic<std::int64_t> first_fault_ns{0};  // start of the first failing inference; 0 = none yet
@@ -64,7 +65,9 @@ struct World {
     robot = std::thread([this] {
       auto next = std::chrono::steady_clock::now();
       for (std::uint32_t tick = 1;; ++tick) {
-        LowStateMsg message = robot_message(tick);
+        JointArray q;
+        q.fill(joint_q);
+        LowStateMsg message = robot_message(tick, q);
         {
           const std::lock_guard<std::mutex> lock(mutex);
           message.wireless_remote() = gamepad;
@@ -173,11 +176,12 @@ struct World {
 
 void normal(World& world) {
   wait_ms(200);
-  // Without any button: FixStand from the measured pose (the fake robot's joints are all at 0), training gains
+  // Without any button: FixStand from the newest pose (main() changed it from 0.2 to -0.1 rad during the start checks),
+  // training gains
   const LowCmdMsg first = world.since(0).front().message;
   for (int i = 0; i < kJoints; ++i) {
     const auto& motor = first.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
-    CHECK(std::fabs(motor.q()) <= 0.02F && motor.kp() == world.config.joint_stiffness[i] &&
+    CHECK(std::fabs(motor.q() + 0.1F) <= 0.02F && motor.kp() == world.config.joint_stiffness[i] &&
           motor.kd() == world.config.joint_damping[i]);
   }
   const std::size_t start = world.count();
@@ -480,7 +484,10 @@ int main(int argc, char** argv) {
   const bool blocked = name == "blocked_terminal" || name == "blocked_pipe";
   const int original_output = blocked ? block_output(name == "blocked_terminal") : STDOUT_FILENO;
   auto& world = *new World;
+  std::thread pose_change;  // normal: another pose after the first look of the start checks (1.5 s) and before the end
+  if (name == "normal") pose_change = std::thread([&world] { wait_ms(1700); world.joint_q = -0.1F; });
   if (name != "start_checks") CHECK(world.start().empty());
+  if (pose_change.joinable()) pose_change.join();
   if (name == "normal") normal(world);
   else if (name == "start_checks") start_checks(world);
   else if (name == "policy_faults") policy_faults(world);

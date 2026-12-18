@@ -119,21 +119,34 @@ void refused_start(const Change& change, const std::string& reason) {
 }  // namespace
 
 int main() {
-  // ---- The start: FixStand from the pose read in the start checks, the same straight line as from Passive
+  // ---- The start: FixStand, the same straight line as from Passive. It begins in the first cycle, from the pose read
+  // there, also if that cycle comes late
   for (bool hardware : {false, true}) {
-    Bench bench(hardware);  // only for its healthy inputs
-    Fsm fsm(with_mode(hardware));
-    FsmInput input = bench.healthy();
-    input.robot.state.q.fill(0.3F);
-    fsm.start(input);
-    CHECK(fsm.mode() == Mode::FixStand);
-    const auto events = fsm.take_events();
-    CHECK(events.size() == 1 && events[0] == "start checks passed, FixStand: moving to the default pose");
-    for (int i = 0; i < kJoints; ++i) {
-      const double q0 = config.default_joint_pos[i];
-      CHECK_NEAR(fsm.fixstand_target(input.now_ns)[i], 0.3, 1e-6);
-      CHECK_NEAR(fsm.fixstand_target(input.now_ns + 1500 * kMs)[i], (0.3 + q0) / 2, 1e-6);
-      CHECK_NEAR(fsm.fixstand_target(input.now_ns + 9000 * kMs)[i], q0, 1e-6);
+    for (std::int64_t delay : {std::int64_t{10 * kMs}, std::int64_t{3000 * kMs}}) {
+      Bench bench(hardware);  // only for its healthy inputs
+      Fsm fsm(with_mode(hardware));
+      FsmInput input = bench.healthy();
+      input.robot.state.q.fill(0.3F);
+      fsm.start(input);
+      CHECK(fsm.mode() == Mode::FixStand);
+      const auto events = fsm.take_events();
+      CHECK(events.size() == 1 && events[0] == "start checks passed, FixStand: moving to the default pose");
+      input.now_ns += delay;
+      input.robot.received_ns = input.now_ns - 2 * kMs;
+      if (hardware) input.authority.checked_ns = input.now_ns - 100 * kMs;
+      input.robot.state.q.fill(0.35F);  // the newest valid pose of the first cycle
+      fsm.update(input);
+      CHECK(fsm.mode() == Mode::FixStand && fsm.may_publish(input));
+      for (int i = 0; i < kJoints; ++i) {
+        const double q0 = config.default_joint_pos[i];
+        CHECK_NEAR(fsm.fixstand_target(input.now_ns)[i], 0.35, 1e-6);
+        CHECK_NEAR(fsm.fixstand_target(input.now_ns + 1500 * kMs)[i], (0.35 + q0) / 2, 1e-6);
+        CHECK_NEAR(fsm.fixstand_target(input.now_ns + 9000 * kMs)[i], q0, 1e-6);
+      }
+      input.now_ns += 10 * kMs;
+      input.robot.state.q.fill(0.5F);
+      fsm.update(input);  // later cycles keep the start pose
+      CHECK_NEAR(fsm.fixstand_target(input.now_ns - 10 * kMs)[0], 0.35, 1e-6);
     }
   }
   for (bool hardware : {false, true}) {  // lying robot: the entry condition of FixStand holds at the start too

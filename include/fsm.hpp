@@ -42,8 +42,8 @@ class Fsm {
  public:
   explicit Fsm(const Config& config) : config_(config) {}
 
-  // Before the control loop: may this program begin to send? Throws if not. Afterwards the mode is FixStand from the
-  // pose in `input`, or Passive if the robot lies too far (hardware mode).
+  // Before the control loop: may this program begin to send? Throws if not. Afterwards the mode is FixStand, which
+  // begins in the first update() from the pose read there, or Passive if the robot lies too far (hardware mode).
   void start(const FsmInput& input);
 
   // The safety check and the transitions, once per cycle: faults first, then the operator's requests.

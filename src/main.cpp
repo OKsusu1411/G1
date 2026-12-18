@@ -31,7 +31,7 @@ int run() {
   if (config.hardware) {
     std::printf("g1_ctrl: THIS CONTROLS THE ROBOT on interface %s, DDS domain %d.\n"
                 "The robot must be supported, and a stop that does not depend on this program must be in reach.\n"
-                "If the start checks pass, it begins to send damping commands by itself after 2 s.\n"
+                "If the start checks pass, it moves the joints to the default pose (FixStand) by itself after 2 s.\n"
                 "Type HARDWARE to go on: ",
                 config.network_interface.c_str(), g1::kHardwareDomain);
     std::fflush(stdout);
@@ -57,7 +57,7 @@ int run() {
   std::fflush(stdout);
   controller.start();
 
-  // 5. Control until exit or loss of authority, beginning with damping in Passive.
+  // 5. Control until exit or loss of authority, beginning with FixStand (Passive if the robot lies, hardware mode).
   std::printf("%s\n", g1::kGamepadHelp);
   std::fflush(stdout);
   controller.run();

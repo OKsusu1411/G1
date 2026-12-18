@@ -41,14 +41,13 @@ void Fsm::start(const FsmInput& input) {
   foreign_at_start_ns_ = input.last_foreign_ns;
   not_released_at_start_ns_ = input.authority.last_not_released_ns;
 
-  // The first mode is FixStand from the newest valid pose, with the same entry condition as from Passive. RL needs the
-  // operator's R1 + X.
+  // The first mode is FixStand, with the same entry condition as from Passive. Its pose and time are taken in the first
+  // cycle (update()), so that a delay before that cycle does not shorten the ramp. RL needs the operator's R1 + X.
   if (tilted_too_far(input.robot.state)) {
     events_.push_back("start checks passed, Passive: damping is being sent (FixStand refused: bad orientation)");
     return;
   }
-  fixstand_start_q_ = input.robot.state.q;
-  mode_start_ns_ = input.now_ns;
+  mode_start_ns_ = 0;  // = the first FixStand has not begun yet
   mode_ = Mode::FixStand;
   events_.push_back("start checks passed, FixStand: moving to the default pose");
 }
@@ -56,6 +55,11 @@ void Fsm::start(const FsmInput& input) {
 // ------------------------------------------------------------------------------------------------------- one cycle
 
 void Fsm::update(const FsmInput& input) {
+  if (mode_ == Mode::FixStand && mode_start_ns_ == 0) {  // the first cycle after the start: from the newest valid pose
+    fixstand_start_q_ = input.robot.state.q;
+    mode_start_ns_ = input.now_ns;
+  }
+
   const Fault fault = first_fault(input);
   if (fault.reaction == Reaction::None) {
     operator_requests(input);  // only a healthy cycle may activate something
