@@ -17,7 +17,7 @@ policy_joint_order:
 action_scale: 0.5
 publish_motor_commands: false
 log_csv_path: g1_log.csv
-network: lo               # lo: 127.0.0.1,
+network: eth0               # lo: 127.0.0.1,
 
 # --------------- Joint --------------- #  
 joint_names:
