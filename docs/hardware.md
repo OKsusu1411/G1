@@ -18,18 +18,18 @@
 ## 1. 사전 확인
 
 아래 항목이 하나라도 확인되지 않으면 `g1_ctrl`을 실행하지 않습니다. Passive와 FixStand도 모터 명령입니다.
-2026-12-18 기준으로 실제 로봇에서 확인된 항목은 없습니다.
+2026-12-18에 읽기 전용 진단(3절)으로 LowState, 모터 상태, 조종기 버튼과 스틱, 관절각, 골반 IMU를 확인했습니다(연구자 보고). 아래 표의 나머지 항목과 `g1_ctrl`의 실행은 아직 확인되지 않았습니다.
 
 | 항목 | 확인 방법 |
 |---|---|
 | 정책과 설정 | 워크스테이션에서 `ctest` 통과, 시뮬레이션 회귀 통과. 정책 파일과 게인이 학습 값과 같은지는 시험하지 않음([정책과 설정](policy.md)) |
 | Jetson에서 빌드와 시험 | Jetson에서 `ctest` |
-| Jetson의 시간 성능 | Jetson에서 시뮬레이션 모드로 실행한 뒤 종료 출력 `cycles …, deadline misses …`: deadline miss 0.1 % 이하. 전송 간격(p99 11 ms 이하)과 추론 시간은 따로 측정. 제어기는 RL 명령의 나이를 제한하지 않음 |
-| 기종과 발목 방식 | 3절 `g1_diagnostics`의 `machine type`, `ankle mode`가 `ok` (제어기는 확인하지 않음) |
+| Jetson의 시간 성능 | Jetson에서 `mode: sim`으로 `timeout -k 5 150 build/tests/test_loopback timing`(약 80초, 실제 정책 사용, `ctest`에는 없음): LowCmd 간격 p99 11 ms 이하, deadline miss 0.1 % 이하, write errors 0. 추론 시간(평균, p99, 최대)도 출력됨(합격 기준 미정). 간격은 루프백에서 잰 값이며 로봇 네트워크의 값이 아님. 제어기는 RL 명령의 나이를 제한하지 않음 |
+| 기종과 발목 방식 | 3절 `g1_diagnostics`의 `ankle mode`가 `ok`. **`machine type`은 해결되지 않음:** 로봇은 `mode_machine` 4를 보고하고 `g1_ctrl`은 LowCmd에 10을 보냄. Unitree SDK와 예제는 받은 값을 그대로 보냄. 로봇이 10을 받아들이는지 제조사에 확인하거나 송신 값을 정할 때까지 실행하지 않음([설명](architecture.md#이상-조건)) |
 | 모터 오류, 온도, 관절 각도의 부호와 영점 | 3절의 `motor status`, `temperature`, `joint` 줄을 로봇의 실제 자세와 비교 |
 | IMU 방향 | 로봇을 앞, 옆으로 기울이며 3절의 `pelvis IMU` 중력 방향 비교 |
 | 로봇 자체 제어기가 응답함 | 3절의 `motion service`가 `no answer`가 아님 |
-| 다른 LowCmd 발행자 없음 | 3절의 `LowCmd`가 `ok` |
+| 다른 LowCmd 발행자 없음 | 자체 제어기가 활성이면 그 LowCmd가 보임(3절의 `LowCmd`가 `info`). `g1_ctrl`은 해제 뒤 모든 LowCmd가 멈춰야 시작함. 자체 제어기가 none인데 `LowCmd`가 `PROBLEM`이면 다른 프로그램을 끔 |
 | 조종기 버튼 번호와 스틱 방향 | 3절의 `gamepad` 줄: 버튼을 하나씩 누르고, 스틱은 앞·오른쪽이 +, 놓으면 1 % 이내 |
 | 조종기가 꺼졌을 때의 값 | 스틱을 기울인 채 조종기를 끄고 3절의 `gamepad packet` 비교: 모두 0이 되는지, 마지막 값이 남는지. **마지막 값이 남으면 RL에서 속도 명령을 쓰지 않음**([설명](architecture.md#조종기-입력)) |
 | 조종기 버튼이 로봇 기본 기능과 겹치지 않음 | L2 + ↑, R1 + X, L2 + F1 + B, Select, 두 스틱. 제조사 문서를 확인하고, 로봇을 매단 채 `g1_ctrl` 없이 눌러 로봇이 반응하는지 확인 |
@@ -60,7 +60,7 @@ build/g1_diagnostics eth0 5
 ```
 g1_diagnostics: listening for 5 s
 ok       LowState         2500 messages, 500 per second
-ok       machine type     mode_machine 10, expected 10
+PROBLEM  machine type     LowState mode_machine 4, g1_ctrl sends 10 in LowCmd (the SDK sends the received value)
 ok       ankle mode       mode_pr 0, expected 0 (pitch / roll)
 ok       validity         2500 valid, 0 rejected
 ok       freshness        longest time without a valid message 4.1 ms
@@ -72,18 +72,19 @@ info     gamepad          buttons seen 0x0000, sticks (0.00, 0.00) (0.00, 0.00)
 info     gamepad packet   changed 0 times, last: …
 info     joint            slot  0 left_hip_pitch_joint        q  -0.312 rad, dq   0.000 rad/s
 …                         (23개 관절)
-ok       LowCmd           0 messages from a program that commands the motors
+info     LowCmd           4997 messages while the motion service is active (it may send them; they must stop after the release)
 info     motion service   active mode: ai (g1_ctrl releases it)
-g1_diagnostics: 0 problem(s)
+g1_diagnostics: 1 problem(s)
 ```
 
-- 마지막 줄이 `0 problem(s)`이어야 합니다. `PROBLEM`으로 시작하는 줄이 있으면 실행하지 않고 원인을 해결합니다.
+- 마지막 줄이 `0 problem(s)`이어야 합니다. `PROBLEM`으로 시작하는 줄이 있으면 실행하지 않고 원인을 해결합니다. 위 예는 2026-12-18의 실제 로봇과 같은 상태이며, `machine type`이 해결될 때까지는 실행하지 않습니다.
+- `machine type`: 로봇이 보고한 `mode_machine`과 `g1_ctrl`이 LowCmd에 넣는 값입니다. 같지 않으면 `PROBLEM`입니다. 받은 값으로 게인이나 송신 값을 바꾸지 않습니다.
 - `motor status` 줄은 오류가 있는 모터만 `PROBLEM`으로 나옵니다.
 - `motion service`는 로봇 자체 제어기의 상태입니다.
   - `active mode: <이름>`: 자체 제어기가 켜져 있습니다. `g1_ctrl`이 이를 해제합니다. **이 이름을 적어 둡니다.** 종료할 때 이 모드로 되돌립니다.
   - `active mode: none`: 이미 해제되어 있습니다. 이 경우 종료할 때 되돌릴 모드가 없어 로봇은 힘이 빠진 채로 남습니다.
   - `PROBLEM … no answer`: 자체 제어기가 응답하지 않습니다. `g1_ctrl`도 시작을 거부합니다.
-- `LowCmd`가 `PROBLEM`이면 다른 프로그램이 모터 명령을 보내고 있습니다. 그 프로그램을 끕니다.
+- `LowCmd`: 자체 제어기가 활성이면 그 제어기가 보내는 LowCmd일 수 있어 `info`로 표시합니다(실제 로봇에서 약 1 kHz). 누가 보내는지는 이 도구로 구별할 수 없습니다. `g1_ctrl`은 해제 뒤 LowCmd가 0.5초 동안 없어야 시작합니다. 자체 제어기가 none이거나 응답이 없는데 LowCmd가 있으면 `PROBLEM`입니다. 다른 프로그램을 끕니다.
 
 ## 4. 실행
 
@@ -134,6 +135,8 @@ g1_ctrl: motion service released (was ai)
    - `motion service released (was ai)`: 해제했습니다. **이때 로봇의 힘이 빠집니다.** 괄호 안의 이름이 3절에서 적어 둔 이름과 같은지 봅니다.
    - `motion service already released`: 이미 해제되어 있었습니다.
 3. 다시 2초 동안 검사합니다.
+
+해제 뒤의 검사에서는 LowCmd가 모두 멈춰 있어야 합니다. 자체 제어기의 LowCmd는 해제와 함께 멈춰야 하고, 계속 오면 다른 프로그램이 보내는 것으로 보고 `start refused, nothing was sent: another LowCmd publisher`로 끝납니다. 이때 로봇은 이미 해제되어 힘이 빠져 있습니다.
 
 이 단계에서 비상 정지 버튼(L2 + F1 + B), Select, Ctrl-C 중 하나를 누르면 시작하지 않고 끝납니다. 해제 중에 눌러도 다음 해제를 보내지 않고 끝나지만, **이미 보낸 해제는 되돌릴 수 없어 로봇의 힘이 빠져 있을 수 있습니다.**
 
@@ -225,12 +228,12 @@ own controller. Recover by hand with the robot's own procedure.
 | `start refused, nothing was sent: LowState: no valid message for 20 ms` | 상태가 끊기거나 잘못된 값이 옴 | 3절의 `validity`, `freshness` 확인 |
 | `start refused, nothing was sent: stop is pressed` | 검사 중 비상 정지 버튼이 눌림 | 버튼을 놓고 다시 실행 |
 | `start refused, nothing was sent: exit requested` | 검사 중 Select 또는 Ctrl-C | 다시 실행 |
-| `start refused, nothing was sent: another LowCmd publisher` | 다른 프로그램이 모터 명령을 보냄 | 그 프로그램을 끄고 3절의 `LowCmd` 확인 |
+| `start refused, nothing was sent: another LowCmd publisher` | 해제 뒤에도(시뮬레이션: 시작 검사 중) 다른 프로그램이 모터 명령을 보냄. **로봇 모드에서는 이미 해제되어 힘이 빠져 있음** | 받친 채 그 프로그램을 끄고 3절의 `LowCmd` 확인. 다른 프로그램이 없는데도 나오면 자체 제어기의 LowCmd가 해제 뒤에도 계속되는 것: 연구자와 상의 |
 | `start refused, nothing was sent: motion service not confirmed released` | 해제 뒤 검사에서 자체 제어기 상태를 확인하지 못함 | 3절의 `motion service` 확인 |
 | `motion service does not answer; nothing was sent` | 자체 제어기가 응답하지 않음 | 로봇 상태 확인, 3절 다시 실행 |
 | `motion service still active (ai) after 3 releases; nothing was sent` | 해제가 받아들여지지 않음 | 로봇의 정식 절차로 상태 확인. 다시 시도하기 전에 연구자와 상의 |
-| `release aborted (…), motion service not released; nothing was sent` | 첫 해제 전에 정지·종료·외부 명령 | 원인을 없애고 다시 실행 |
-| `release aborted (…) during the release, the robot may be limp; nothing was sent` | 해제 중 정지·종료·외부 명령 | **로봇의 힘이 빠져 있을 수 있음.** 받친 채 확인 |
+| `release aborted (stop or exit), motion service not released; nothing was sent` | 첫 해제 전에 비상 정지 버튼, Select, Ctrl-C | 다시 실행 |
+| `release aborted (stop or exit) during the release, the robot may be limp; nothing was sent` | 해제 중 비상 정지 버튼, Select, Ctrl-C | **로봇의 힘이 빠져 있을 수 있음.** 받친 채 확인 |
 | `motion service stopped answering after ReleaseMode, the robot may be limp; nothing was sent` | 해제 뒤 응답이 끊김 | **로봇의 힘이 빠져 있을 수 있음.** 받친 채 확인 |
 
 ### 실행 중
@@ -260,7 +263,7 @@ own controller. Recover by hand with the robot's own procedure.
 | `CONTROL NOT RETURNED: SelectMode(ai) returned …, but CheckMode reports '…'` | 자체 제어기를 켜지 못함 |
 | `CONTROL NOT RETURNED: motion service ai is active, but damping is not confirmed after 3 Damp (…)` | 켜졌지만 감쇠를 확인하지 못함. **로봇이 서거나 걷는 상태일 수 있음** |
 | `CONTROL NOT RETURNED: the active motion mode changed to '…' during the return` | 반환 중 다른 모드로 바뀜 |
-| `CONTROL NOT RETURNED: another LowCmd publisher appeared during the return` | 반환 중 다른 프로그램이 모터 명령을 보냄 |
+| `CONTROL NOT RETURNED: another LowCmd publisher appeared during the return` | `SelectMode` 직전에 다른 프로그램이 모터 명령을 보냄. 아무것도 선택하지 않음 |
 | `CONTROL NOT RETURNED: authority lost after the last command (…), nothing selected` | 송신을 멈춘 뒤 제어권 문제가 생겨 반환하지 않음 |
 
 `CONTROL NOT RETURNED`가 나오면 로봇의 정식 절차로 직접 복구합니다.
@@ -279,7 +282,8 @@ SSH, tmux, 무선 조종기는 안전장치가 아닙니다. 물리적 정지 �
 
 ## 7. 아직 확인되지 않은 것 (첫 실기 시험에서 관찰)
 
+- **LowCmd의 `mode_machine`:** 로봇은 4를 보고하고 `g1_ctrl`은 10을 보냄. 로봇이 받아들이는지, 어떤 값을 보내야 하는지(1절)
 - 현재 펌웨어에서 `ReleaseMode`로 자체 제어기가 해제되는지, 해제 뒤 로봇이 어떻게 되는지(4.3)
-- 자체 제어기가 켜져 있을 때 rt/lowcmd를 보내는지. 보낸다면 `start refused … another LowCmd publisher`로 매번 거부됨
+- 자체 제어기의 LowCmd(활성일 때 약 1 kHz, 2026-12-18 관찰)가 해제 뒤 멈추는지. 멈추지 않으면 `start refused … another LowCmd publisher`로 매번 거부됨
 - 해제 뒤에도 조종기의 기본 기능(L2 + B 등)이 남는지
 - 반환할 때 `SelectMode` 직후 로봇이 어떤 상태로 시작하는지, `Damp`가 받아들여지는지(4.6)

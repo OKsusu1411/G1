@@ -40,4 +40,4 @@ ldd build/g1_ctrl | grep -E 'ddsc|onnx'
 
 ## 시험
 
-`ctest`는 로봇 없이 실행됩니다. 일부 시험은 DDS 도메인 1과 `lo`를 사용하므로 시뮬레이터를 끄고 실행합니다. 정책 파일이나 학습 환경의 기록(`tests/data/o2_samples.bin`)이 없으면 `test_policy`는 "Skipped"로 표시됩니다. 이 기록은 저장소에 공개하지 않습니다.
+`ctest`는 로봇 없이 실행됩니다. 일부 시험은 DDS 도메인 1과 `lo`를 사용하므로 시뮬레이터를 끄고 실행합니다. 정책 파일이 없으면 `test_policy`가 실패합니다. 학습 환경의 기록(`tests/data/o2_samples.bin`)이 없으면 `test_policy_reference`가 "Skipped"로 표시됩니다. 이 기록은 저장소에 공개하지 않습니다. 실제 정책을 쓰는 시간 측정은 `ctest`에 없고 따로 실행합니다: `timeout -k 5 150 build/tests/test_loopback timing`(약 80초).

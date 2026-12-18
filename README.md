@@ -1,6 +1,6 @@
 # G1 온보드 제어기
 
-학습된 강화학습 정책으로 Unitree G1 Edu+ 23-DoF(`mode_machine` 10)를 걷게 하는 C++17 제어기입니다. 로봇의 Jetson에서 실행하며, 같은 프로그램을 MuJoCo 시뮬레이터 [AISL-MuJoCo](https://github.com/DiligentYoon/AISL-MuJoCo)에서 먼저 시험할 수 있습니다.
+학습된 강화학습 정책으로 Unitree G1 Edu+ 23-DoF(Explore 앱의 기종 10)를 걷게 하는 C++17 제어기입니다. 로봇의 Jetson에서 실행하며, 같은 프로그램을 MuJoCo 시뮬레이터 [AISL-MuJoCo](https://github.com/DiligentYoon/AISL-MuJoCo)에서 먼저 시험할 수 있습니다.
 
 > **현재 상태:** 워크스테이션의 단위 시험과 MuJoCo 시뮬레이션까지 확인했습니다. Jetson 빌드와 실제 로봇 실행은 **아직 하지 않았습니다.**
 
