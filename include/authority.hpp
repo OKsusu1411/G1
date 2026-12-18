@@ -3,7 +3,8 @@
 // - release_motion_service(): once at the start, after the operator's HARDWARE and after all other start checks.
 // - MotionServiceMonitor: from then on the read-only CheckMode every 0.5 s, in a separate thread because the question
 //   blocks. A motion service that becomes active again is a loss of authority; it is never released a second time.
-// This program never selects a motion mode: giving control back to the robot's controller is done by the operator.
+// - return_motion_service(): once at a normal end (Select, Ctrl-C, SIGTERM, SIGHUP), after the last LowCmd.
+// None of them is called in the control loop. Each step is confirmed by asking the service, not by return codes.
 #ifndef G1_AUTHORITY_HPP
 #define G1_AUTHORITY_HPP
 
@@ -24,16 +25,25 @@ struct AuthorityStatus {
   bool released() const { return answered && active_mode.empty(); }
 };
 
-// Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most kReleaseAttempts
-// times (the Unitree examples repeat without limit). After each ReleaseMode, CheckMode every 0.5 s until kReleaseWaitS
-// have passed; the last answer can come up to 1 s later (one pause and one question).
-// Only CheckMode decides, not the return code of ReleaseMode. Returns what happened, for the log. Throws, with nothing
-// sent, if the service does not answer, is still active, or `abort_requested` (asked before each ReleaseMode and while
-// waiting) becomes true. The robot goes limp when the service lets go of it.
-// Only Controller::start() calls it; g1_diagnostics contains it unused (tests/test_no_sending_code.sh checks the calls).
-inline constexpr int kReleaseAttempts = 3;
-inline constexpr double kReleaseWaitS = 5.0;  // after each ReleaseMode: time for the mode to become empty
+inline constexpr int kServiceAttempts = 3;    // ReleaseMode and Damp at most this often (Unitree examples: no limit)
+inline constexpr double kServiceWaitS = 5.0;  // after each call: time for the service to show the change
+inline constexpr int kDampFsmId = 1;          // the locomotion service's damping state: Damp(), the remote's L2 + B
+
+// Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most kServiceAttempts
+// times. After each ReleaseMode, CheckMode every 0.5 s until kServiceWaitS have passed; the last answer can come up to
+// 1 s later (one pause and one question). Only CheckMode decides, not the return code of ReleaseMode. Returns the name
+// of the released mode, empty if none was active. Throws, with nothing sent, if the service does not answer, is still
+// active, or `abort_requested` (asked before each ReleaseMode and while waiting) becomes true. The robot goes limp when
+// the service lets go of it. Only Controller::start() calls it.
 std::string release_motion_service(const std::function<bool()>& abort_requested);
+
+// Gives the motors back after the last LowCmd: SelectMode(`mode`), the mode released at the start, confirmed by
+// CheckMode; then Damp(), confirmed by GetFsmId == kDampFsmId, at most kServiceAttempts times. The robot is put into
+// damping and never into the walking state it had before. Returns what happened, for the log. Throws with the reason if
+// a step is not confirmed, or if a mode is already active (it is left as it is): then nothing else is selected and the
+// operator must recover by hand. Only Controller::return_control() calls it. g1_diagnostics contains both functions
+// unused (tests/test_no_sending_code.sh checks the calls).
+std::string return_motion_service(const std::string& mode);
 
 class MotionServiceMonitor {
  public:

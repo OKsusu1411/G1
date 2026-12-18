@@ -67,7 +67,9 @@ void Controller::start() {
       const StateSnapshot now = reader_.peek();  // the button flags stay set until the next read()
       return exit_requested_ || now.stop_pressed || now.exit_pressed || publisher_.last_foreign_ns() != foreign_ns;
     };
-    const std::string line = "g1_ctrl: " + release_motion_service(abort_requested) + "\n";
+    released_mode_ = release_motion_service(abort_requested);
+    const std::string line = released_mode_.empty() ? "g1_ctrl: motion service already released\n"
+                                                    : "g1_ctrl: motion service released (was " + released_mode_ + ")\n";
     [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());
     motion_service_.start();
     robot = listen();
@@ -161,6 +163,14 @@ void Controller::print_messages() {
     const std::string line = "g1_ctrl: " + message + "\n";
     [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());  // lost if nobody reads
   }
+}
+
+std::string Controller::return_control() {
+  if (!fsm_.finished()) throw std::logic_error("return_control() while commands are still sent");
+  if (fsm_.lost_authority()) return "control not returned: authority was lost";
+  if (!config_.hardware) return "simulation: no control to return";
+  if (released_mode_.empty()) return "control not returned: no motion mode was active at the start, the robot stays limp";
+  return return_motion_service(released_mode_);
 }
 
 std::string Controller::report() const {

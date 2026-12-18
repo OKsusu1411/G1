@@ -4,45 +4,97 @@
 #include <stdexcept>
 #include <thread>
 #include <unitree/robot/b2/motion_switcher/motion_switcher_client.hpp>
+#include <unitree/robot/g1/loco/g1_loco_client.hpp>
 
 #include "types.hpp"
 
 namespace g1 {
 
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// Asks `done` every 0.5 s until it is true or kServiceWaitS have passed (or `abort_requested`).
+bool wait_for(const std::function<bool()>& done, const std::function<bool()>& abort_requested = [] { return false; }) {
+  const auto give_up = Clock::now() + std::chrono::duration<double>(kServiceWaitS);
+  do {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    if (done()) return true;
+  } while (Clock::now() < give_up && !abort_requested());
+  return false;
+}
+
+// CheckMode; false = no answer.
+bool ask_mode(unitree::robot::b2::MotionSwitcherClient& client, std::string& mode) {
+  client.SetTimeout(0.5F);  // [s] a question; a longer wait would stretch kServiceWaitS
+  std::string form;
+  return client.CheckMode(form, mode) == 0;
+}
+
+}  // namespace
+
 std::string release_motion_service(const std::function<bool()>& abort_requested) {
-  using Clock = std::chrono::steady_clock;
   unitree::robot::b2::MotionSwitcherClient client;
   client.Init();
-  const auto ask = [&client](std::string& mode) {  // false = no answer
-    client.SetTimeout(0.5F);  // [s] a question; a longer wait would stretch kReleaseWaitS
-    std::string form;
-    return client.CheckMode(form, mode) == 0;
-  };
   const auto refuse = [](const std::string& reason) { throw std::runtime_error(reason + "; nothing was sent"); };
 
   std::string mode;
-  if (!ask(mode)) refuse("motion service does not answer");
-  if (mode.empty()) return "motion service already released";
+  if (!ask_mode(client, mode)) refuse("motion service does not answer");
+  if (mode.empty()) return "";
 
   const std::string first_mode = mode;
-  for (int attempt = 1; attempt <= kReleaseAttempts; ++attempt) {
+  for (int attempt = 1; attempt <= kServiceAttempts; ++attempt) {
     if (abort_requested()) {
       refuse(attempt == 1 ? "release aborted (stop, exit or another LowCmd publisher), motion service not released"
                           : "release aborted (stop, exit or another LowCmd publisher) during the release, the robot may be limp");
     }
     client.SetTimeout(5.0F);  // [s] as in the Unitree examples: the release itself can take a moment
     client.ReleaseMode();     // its return code is not trusted: only CheckMode answers whether it worked
-    const auto give_up = Clock::now() + std::chrono::duration<double>(kReleaseWaitS);
     bool answered = true;
-    do {
-      std::this_thread::sleep_for(std::chrono::milliseconds(500));
-      answered = ask(mode);
-      if (answered && mode.empty()) return "motion service released (was " + first_mode + ")";
-    } while (Clock::now() < give_up && !abort_requested());
+    if (wait_for([&] { answered = ask_mode(client, mode); return answered && mode.empty(); }, abort_requested)) {
+      return first_mode;
+    }
     if (!answered) refuse("motion service stopped answering after ReleaseMode, the robot may be limp");
   }
   if (abort_requested()) refuse("release aborted (stop, exit or another LowCmd publisher) during the release, the robot may be limp");
-  refuse("motion service still active (" + mode + ") after " + std::to_string(kReleaseAttempts) + " releases");
+  refuse("motion service still active (" + mode + ") after " + std::to_string(kServiceAttempts) + " releases");
+  return "";  // not reached
+}
+
+std::string return_motion_service(const std::string& mode) {
+  unitree::robot::b2::MotionSwitcherClient switcher;
+  switcher.Init();
+  const auto fail = [](const std::string& reason) { throw std::runtime_error(reason); };
+
+  std::string active;
+  if (!ask_mode(switcher, active)) fail("motion service does not answer");
+  if (!active.empty()) fail("a motion mode is already active (" + active + "), left as it is");
+  switcher.SetTimeout(5.0F);  // [s] like ReleaseMode
+  const int32_t selected = switcher.SelectMode(mode);
+  if (!wait_for([&] { return ask_mode(switcher, active) && active == mode; })) {
+    fail("SelectMode(" + mode + ") returned " + std::to_string(selected) + ", but CheckMode reports '" + active + "'");
+  }
+
+  // Damping at once: the state the locomotion service starts in is not known.
+  unitree::robot::g1::LocoClient loco;
+  loco.Init();
+  int fsm_id = -1;
+  std::string last;
+  for (int attempt = 1; attempt <= kServiceAttempts; ++attempt) {
+    loco.SetTimeout(5.0F);
+    const int32_t damped = loco.Damp();
+    const auto damping = [&] {
+      loco.SetTimeout(0.5F);
+      return loco.GetFsmId(fsm_id) == 0 && fsm_id == kDampFsmId;
+    };
+    if (wait_for(damping)) {
+      return "control returned to the motion service (" + mode + "), damping (SelectMode " + std::to_string(selected) +
+             ", Damp " + std::to_string(damped) + ", FSM " + std::to_string(fsm_id) + ")";
+    }
+    last = "Damp returned " + std::to_string(damped) + ", FSM " + std::to_string(fsm_id);
+  }
+  fail("motion service " + mode + " is active, but damping is not confirmed after " + std::to_string(kServiceAttempts) +
+       " Damp (" + last + ")");
   return "";  // not reached
 }
 

@@ -1,6 +1,7 @@
-// Release of the motion service and its monitor, against a fake motion_switcher service on DDS domain 1 / lo.
-// The fake answers CheckMode with the first of its active modes, or with an error; each ReleaseMode removes one mode,
-// after a delay.
+// Release, monitor and return of the motion service, against fake motion_switcher and locomotion ("sport") services
+// on DDS domain 1 / lo. Argument: release or return.
+// The fake motion service answers CheckMode with the first of its active modes, or with an error; each ReleaseMode
+// removes one mode, after a delay; SelectMode makes the selected mode the active one, if selection works.
 #include <chrono>
 #include <cstdio>
 #include <deque>
@@ -8,7 +9,10 @@
 #include <string>
 #include <thread>
 #include <unitree/robot/b2/motion_switcher/motion_switcher_api.hpp>
+#include <unitree/robot/g1/loco/g1_loco_api.hpp>
+#include <unitree/robot/go2/public/jsonize_type.hpp>
 #include <unitree/robot/server/server.hpp>
+#include <vector>
 
 #include "authority.hpp"
 #include "check.hpp"
@@ -27,6 +31,7 @@ class FakeMotionService : public unitree::robot::Server {
     SetApiVersion(b2::MOTION_SWITCHER_API_VERSION);
     UT_ROBOT_SERVER_REG_API_HANDLER_NO_LEASE(b2::MOTION_SWITCHER_API_ID_CHECK_MODE, &FakeMotionService::check_mode);
     UT_ROBOT_SERVER_REG_API_HANDLER_NO_LEASE(b2::MOTION_SWITCHER_API_ID_RELEASE_MODE, &FakeMotionService::release_mode);
+    UT_ROBOT_SERVER_REG_API_HANDLER_NO_LEASE(b2::MOTION_SWITCHER_API_ID_SELECT_MODE, &FakeMotionService::select_mode);
   }
 
   // modes: active modes, first = the one reported; releases_work: a ReleaseMode removes one; delay: until it takes
@@ -40,10 +45,20 @@ class FakeMotionService : public unitree::robot::Server {
     delay_ = delay;
     answer_ = answer;
     releases_ = 0;
+    selected_.clear();
+    selects_work_ = true;
+  }
+  void selection_fails() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    selects_work_ = false;
   }
   int releases() const {
     const std::lock_guard<std::mutex> lock(mutex_);
     return releases_;
+  }
+  std::vector<std::string> selected() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return selected_;
   }
 
  private:
@@ -67,6 +82,15 @@ class FakeMotionService : public unitree::robot::Server {
     data = "{}";
     return 0;
   }
+  int32_t select_mode(const std::string& parameter, std::string& data) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    b2::JsonizeModeName request;
+    unitree::common::FromJsonString(parameter, request);
+    selected_.push_back(request.name);
+    if (selects_work_) modes_ = {request.name};
+    data = "{}";
+    return 0;
+  }
 
   using Clock = std::chrono::steady_clock;
   mutable std::mutex mutex_;
@@ -76,25 +100,81 @@ class FakeMotionService : public unitree::robot::Server {
   std::chrono::milliseconds delay_{0};
   Clock::time_point release_at_{};
   int releases_ = 0;
+  std::vector<std::string> selected_;
+  bool selects_work_ = true;
 };
 
-}  // namespace
+// The robot's locomotion service: GetFsmId and SetFsmId (Damp() = SetFsmId(1)).
+class FakeLocoService : public unitree::robot::Server {
+ public:
+  FakeLocoService() : Server(unitree::robot::g1::LOCO_SERVICE_NAME) {}
 
-int main() {
-  open_simulation_network();
+  void Init() override {
+    SetApiVersion(unitree::robot::g1::LOCO_API_VERSION);
+    UT_ROBOT_SERVER_REG_API_HANDLER_NO_LEASE(unitree::robot::g1::ROBOT_API_ID_LOCO_GET_FSM_ID, &FakeLocoService::get_fsm_id);
+    UT_ROBOT_SERVER_REG_API_HANDLER_NO_LEASE(unitree::robot::g1::ROBOT_API_ID_LOCO_SET_FSM_ID, &FakeLocoService::set_fsm_id);
+  }
+
+  // fsm_id: the state it starts in; works: a SetFsmId takes effect; answers: it answers at all
+  void set(int fsm_id, bool works, bool answers = true) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    fsm_id_ = fsm_id;
+    works_ = works;
+    answers_ = answers;
+    requested_.clear();
+  }
+  std::vector<int> requested() const {  // every SetFsmId
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return requested_;
+  }
+
+ private:
+  int32_t get_fsm_id(const std::string&, std::string& data) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!answers_) return 3104;
+    unitree::robot::go2::JsonizeDataInt answer;
+    answer.data = fsm_id_;
+    data = unitree::common::ToJsonString(answer);
+    return 0;
+  }
+  int32_t set_fsm_id(const std::string& parameter, std::string& data) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!answers_) return 3104;
+    unitree::robot::go2::JsonizeDataInt request;
+    unitree::common::FromJsonString(parameter, request);
+    requested_.push_back(request.data);
+    if (works_) fsm_id_ = request.data;
+    data = "{}";
+    return 0;
+  }
+
+  mutable std::mutex mutex_;
+  int fsm_id_ = 0;
+  bool works_ = true;
+  bool answers_ = true;
+  std::vector<int> requested_;
+};
+
+FakeMotionService& start_motion_service() {
+  auto& service = *new FakeMotionService;  // never destroyed: the SDK keeps using it
+  service.Init();
+  service.Start(false);
+  return service;
+}
+
+// ------------------------------------------------------------------------------------------------------------ release
+void release() {
 
   // No motion service at all: refused, and no release was attempted
   const auto never = [] { return false; };
   CHECK_REFUSED(release_motion_service(never), "motion service does not answer; nothing was sent");
 
-  auto& service = *new FakeMotionService;  // never destroyed: the SDK keeps using it
-  service.Init();
-  service.Start(false);
+  auto& service = start_motion_service();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));  // discovery
 
   // Already released: nothing to do
   service.set({}, true, std::chrono::milliseconds(0));
-  CHECK(release_motion_service(never) == "motion service already released");
+  CHECK(release_motion_service(never).empty());
   CHECK(service.releases() == 0);
 
   // The service answers CheckMode with an error: refused, no ReleaseMode
@@ -124,26 +204,26 @@ int main() {
 
   // One active mode, released at once
   service.set({"ai"}, true, std::chrono::milliseconds(0));
-  CHECK(release_motion_service(never) == "motion service released (was ai)");
+  CHECK(release_motion_service(never) == "ai");
   CHECK(service.releases() == 1);
 
   // The release takes 2 s to show: still one ReleaseMode
   service.set({"ai"}, true, std::chrono::milliseconds(2000));
-  CHECK(release_motion_service(never) == "motion service released (was ai)");
+  CHECK(release_motion_service(never) == "ai");
   CHECK(service.releases() == 1);
 
   // Two modes on top of each other: two releases
   service.set({"ai", "normal"}, true, std::chrono::milliseconds(0));
-  CHECK(release_motion_service(never) == "motion service released (was ai)");
+  CHECK(release_motion_service(never) == "ai");
   CHECK(service.releases() == 2);
 
-  // The service does not let go: refused after kReleaseAttempts, no more
+  // The service does not let go: refused after kServiceAttempts, no more
   const auto refused_start = std::chrono::steady_clock::now();
   service.set({"ai"}, false, std::chrono::milliseconds(0));
   CHECK_REFUSED(release_motion_service(never), "motion service still active (ai) after 3 releases; nothing was sent");
-  CHECK(service.releases() == kReleaseAttempts);
+  CHECK(service.releases() == kServiceAttempts);
   const double refused_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - refused_start).count();
-  CHECK(refused_s >= kReleaseAttempts * kReleaseWaitS - 0.1 && refused_s < kReleaseAttempts * (kReleaseWaitS + 1));
+  CHECK(refused_s >= kServiceAttempts * kServiceWaitS - 0.1 && refused_s < kServiceAttempts * (kServiceWaitS + 1));
 
   // After the release the monitor sees "released"; an operator who activates the motion service again is seen within
   // 1 s, and the program does not release it a second time
@@ -157,7 +237,71 @@ int main() {
   const AuthorityStatus active = monitor.latest();
   CHECK(!active.released() && active.active_mode == "ai" && active.last_not_released_ns != 0);
   CHECK(service.releases() == 0);
+}
 
-  std::printf("test_authority: %d checks, %d failures\n", g_checks, g_failures);
+// ------------------------------------------------------------------------------------------------------------- return
+void give_back() {
+  using std::chrono::milliseconds;
+  using Answer = FakeMotionService::Answer;
+  const std::vector<int> damp{kDampFsmId};
+
+  // No motion service at all: fails, nothing selected
+  CHECK_REFUSED(return_motion_service("ai"), "motion service does not answer");
+
+  auto& service = start_motion_service();
+  auto& loco = *new FakeLocoService;
+  loco.Init();
+  loco.Start(false);
+  std::this_thread::sleep_for(milliseconds(500));  // discovery
+
+  // Normal end: the released mode is selected again, then damping, whatever state the service starts in
+  for (int start_state : {0, 500}) {  // zero torque, walking
+    service.set({}, true, milliseconds(0));
+    loco.set(start_state, true);
+    const std::string result = return_motion_service("ai");
+    CHECK(result.find("control returned to the motion service (ai), damping") == 0);
+    CHECK(service.selected() == std::vector<std::string>{"ai"} && loco.requested() == damp);
+  }
+
+  // The motion service does not answer: fails, nothing selected, no Damp
+  service.set({}, true, milliseconds(0), Answer::Never);
+  loco.set(0, true);
+  CHECK_REFUSED(return_motion_service("ai"), "motion service does not answer");
+  CHECK(service.selected().empty() && loco.requested().empty());
+
+  // Someone else activated a mode in the meantime: left as it is
+  service.set({"normal"}, true, milliseconds(0));
+  CHECK_REFUSED(return_motion_service("ai"), "a motion mode is already active (normal), left as it is");
+  CHECK(service.selected().empty() && loco.requested().empty());
+
+  // SelectMode does not take effect: fails after the wait, no Damp, no second selection
+  service.set({}, true, milliseconds(0));
+  service.selection_fails();
+  CHECK_REFUSED(return_motion_service("ai"), "SelectMode(ai) returned 0, but CheckMode reports ''");
+  CHECK(service.selected() == std::vector<std::string>{"ai"} && loco.requested().empty());
+
+  // Damp does not take effect: fails after kServiceAttempts Damp, nothing else requested
+  service.set({}, true, milliseconds(0));
+  loco.set(500, false);
+  CHECK_REFUSED(return_motion_service("ai"), "motion service ai is active, but damping is not confirmed after 3 Damp");
+  CHECK(service.selected() == std::vector<std::string>{"ai"} &&
+        loco.requested() == std::vector<int>(kServiceAttempts, kDampFsmId));
+
+  // The locomotion service does not answer: the same failure, no other mode selected
+  service.set({}, true, milliseconds(0));
+  loco.set(0, true, false);
+  CHECK_REFUSED(return_motion_service("ai"), "damping is not confirmed");
+  CHECK(service.selected() == std::vector<std::string>{"ai"});
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const std::string part = argc == 2 ? argv[1] : "";
+  open_simulation_network();
+  if (part == "release") release();
+  else if (part == "return") give_back();
+  else CHECK(false);
+  std::printf("test_authority %s: %d checks, %d failures\n", part.c_str(), g_checks, g_failures);
   finish_process(g_failures == 0 ? 0 : 1);
 }

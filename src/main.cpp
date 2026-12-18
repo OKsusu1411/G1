@@ -17,7 +17,8 @@ namespace {
 
 g1::Controller* running_controller = nullptr;  // for the signal handler; set before the handler is installed
 
-// Exit codes: 0 finished as requested, 1 error, 3 authority over the motors lost.
+// Exit codes: 0 finished as requested, 1 error (also: control not given back to the robot), 3 authority over the motors
+// lost.
 int run() {
   // 1. Everything that can fail without a robot: configuration, policy file, first (slow) inference.
   const g1::Config config = g1::load_config(G1_CONFIG_FILE);
@@ -66,6 +67,17 @@ int run() {
   controller.run();
 
   std::printf("%s", controller.report().c_str());
+
+  // 6. Nothing is sent any more. Hardware mode, normal end: control back to the robot's motion service, in damping.
+  try {
+    std::printf("g1_ctrl: %s\n", controller.return_control().c_str());
+  } catch (const std::exception& error) {
+    std::printf("g1_ctrl: CONTROL NOT RETURNED: %s.\n"
+                "No other mode was selected and no LowCmd is sent: the robot may be limp or in an unknown state of its\n"
+                "own controller. Recover by hand with the robot's own procedure.\n",
+                error.what());
+    return 1;
+  }
   return controller.lost_authority() ? 3 : 0;
 }
 

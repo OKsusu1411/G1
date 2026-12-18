@@ -39,6 +39,10 @@ class Controller {
   void run();  // the control loop; returns when the program should end
   void request_exit() { exit_requested_ = true; }  // for signal handlers: only sets an atomic flag
   bool lost_authority() const { return fsm_.lost_authority(); }
+  // After run(), when nothing is sent any more: gives control back to the robot's motion service, in hardware mode at
+  // a normal end only (not after a loss of authority, not in simulation, not if no mode was active at the start).
+  // Returns what happened; throws if the return failed (authority.hpp).
+  std::string return_control();
   std::string report() const;  // counters as text
 
  private:
@@ -54,6 +58,7 @@ class Controller {
   StateReader reader_;
   CommandPublisher publisher_;
   MotionServiceMonitor motion_service_;  // hardware only
+  std::string released_mode_;            // hardware: the motion mode released at the start; empty = none was active
   Fsm fsm_;
   Policy policy_;
 

@@ -171,6 +171,7 @@ struct World {
     press({Button::Select});
     for (int i = 0; i < 300 && !loop_ended; ++i) wait_ms(10);
     CHECK(loop_ended);
+    CHECK(controller.load()->return_control() == "simulation: no control to return");  // a normal end
   }
 };
 
@@ -363,6 +364,7 @@ void foreign_command(World& world) {
   wait_ms(300);
   CHECK(world.loop_ended && world.controller.load()->lost_authority());
   CHECK(world.last().time_ns - sent < 15'000'000);  // silent within a cycle
+  CHECK(world.controller.load()->return_control() == "control not returned: authority was lost");
 }
 
 void stop_during_inference(World& world) {
@@ -437,11 +439,13 @@ void gamepad(World& world) {
   wait_ms(1000);
   expect_velocity(0.75, 0);
   CHECK(world.last().policy());
-  world.controller.load()->request_exit();
+  CHECK_REFUSED(world.controller.load()->return_control(), "return_control() while commands are still sent");
+  world.controller.load()->request_exit();  // Ctrl-C: the same normal end as Select
   wait_ms(50);
   CHECK(world.last().damping());
   for (int i = 0; i < 300 && !world.loop_ended; ++i) wait_ms(10);
   CHECK(world.loop_ended);
+  CHECK(world.controller.load()->return_control() == "simulation: no control to return");
 }
 
 // Nobody reads the output (a stalled SSH connection): the loop goes on, only its messages are lost.

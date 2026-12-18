@@ -1,7 +1,7 @@
 #!/bin/bash
 # The read-only g1_diagnostics contains no code that sends a motor command (no writer for LowCmd, nothing of our
-# publisher). The release of the motion service is in g1_base (authority.cpp) and so in g1_diagnostics too, unused, like
-# the SDK's ReleaseMode and SelectMode that come with CheckMode. For those the source is searched for calls instead.
+# publisher). Release and return of the motion service are in g1_base (authority.cpp) and so in g1_diagnostics too,
+# unused, like the SDK's ReleaseMode and SelectMode that come with CheckMode. For those the source is searched for calls.
 build=$1
 status=0
 for program in g1_diagnostics; do
@@ -15,14 +15,21 @@ done
 symbols=$(nm -C "$build/g1_ctrl")
 grep -qE 'g1::CommandPublisher' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
 grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_>' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
-# ReleaseMode once, in authority.cpp; release_motion_service (defined there) only from the controller; nothing selects a mode (control
-# goes back by the operator).
+# Calls that change the robot's own controller: each exactly once, in authority.cpp. No other locomotion command (the
+# robot is given back in damping only). The two functions around them: defined there, called once from the controller.
 source=$(dirname "$0")/..
-calls=$(grep -rnoE 'ReleaseMode[[:space:]]*\(' "$source/src" "$source/tools" "$source/include" | cut -d: -f1)
-[ "$calls" = "$source/src/authority.cpp" ] || { echo "FAIL: ReleaseMode not exactly once, in: $calls"; status=1; }
-found=$(grep -rnoE 'release_motion_service[[:space:]]*\(' "$source/src" "$source/tools" | cut -d: -f1 | sort | tr '\n' ' ')
-[ "$found" = "$source/src/authority.cpp $source/src/controller.cpp " ] || {  # the definition, the one call
-  echo "FAIL: release_motion_service not exactly defined once and called once: $found"; status=1; }
-grep -rnE 'SelectMode[[:space:]]*\(' "$source/src" "$source/tools" "$source/include" && { echo "FAIL: a motion mode is selected"; status=1; }
-[ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics, one ReleaseMode, no SelectMode"
+for call in ReleaseMode SelectMode Damp; do
+  found=$(grep -rnoE "(\\.|->)$call[[:space:]]*\\(" "$source/src" "$source/tools" "$source/include" | cut -d: -f1)
+  [ "$found" = "$source/src/authority.cpp" ] || { echo "FAIL: $call not exactly once, in: $found"; status=1; }
+done
+commands='SetFsmId|Start|StandUp|Squat|Sit|ZeroTorque|Move|StopMove|SetVelocity|SetBalanceMode|SetStandHeight|SetSwingHeight'
+commands+='|HighStand|LowStand|SwitchToUserCtrl|SwitchToInternalCtrl|SetTaskId|WaveHand|ShakeHand|SetSpeedMode|ContinuousGait'
+grep -rnE "\\.($commands)[[:space:]]*\\(" "$source/src" "$source/tools" "$source/include" && {
+  echo "FAIL: another locomotion command"; status=1; }
+for function in release_motion_service return_motion_service; do
+  found=$(grep -rnoE "$function[[:space:]]*\\(" "$source/src" "$source/tools" | cut -d: -f1 | sort | tr '\n' ' ')
+  [ "$found" = "$source/src/authority.cpp $source/src/controller.cpp " ] || {  # the definition, the one call
+    echo "FAIL: $function not exactly defined once and called once: $found"; status=1; }
+done
+[ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics; ReleaseMode, SelectMode, Damp once each"
 exit $status

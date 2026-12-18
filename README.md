@@ -39,7 +39,7 @@ RL에서는 목표 각도 `q = q_default + 0.5 × action`과 학습에 쓴 게�
 | L2 + ↑ | FixStand (Passive에서) | `f` |
 | R1 + X | RL (FixStand에서만) | `r` |
 | **비상 정지 버튼** (L2 + F1 + B로 수신) | **정지 → Passive** | `스페이스` |
-| Select | 2초 감쇠 후 종료 | `q` |
+| Select | 2초 감쇠 후 종료 (로봇 모드: 로봇 자체 제어기의 감쇠로 넘김) | `q` |
 | 왼쪽 스틱 앞으로 | 전진 0 ~ 1.5 m/s (후진 없음) | `w` / `s` |
 | 오른쪽 스틱 좌우 | 회전 −1 ~ +1 rad/s (왼쪽이 +) | `a` / `d` |
 
@@ -83,7 +83,7 @@ ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 | 비상 정지 버튼, 유효한 LowState가 20 ms 넘게 없음, 정책 실패 | Passive |
 | 몸통이 1 rad 넘게 기울어짐 (로봇 모드의 FixStand와 RL만) | Passive |
 | 다른 프로그램이나 로봇 자체 제어기가 모터를 제어함 | 전송을 멈추고 종료 |
-| Select, Ctrl-C, 터미널 종료 | 2초 감쇠 후 종료 |
+| Select, Ctrl-C, 터미널 종료 | 2초 감쇠 후 전송 중단. 로봇 모드에서는 시작 때 해제한 자체 제어기를 다시 켜고 감쇠 상태로 넘긴 뒤 종료 |
 
 제어기가 멈추면 정지 명령도 보낼 수 없습니다. **이 프로그램과 무관한 물리적 정지 수단이 반드시 필요합니다.** 전체 조건과 한계는 [docs/architecture.md](docs/architecture.md)에 있습니다.
 
@@ -109,7 +109,7 @@ build/g1_diagnostics <인터페이스>
 | `policy` | 관측 구성, ONNX 추론, RL 관절 목표 |
 | `command_publisher` | 모터 측 PD 명령(LowCmd) 구성과 전송 |
 | `io` | 로봇 상태 수신과 검사 |
-| `authority` | 로봇 자체 제어기 해제(로봇 모드, 시작 시 1회)와 해제 상태 감시 |
+| `authority` | 로봇 자체 제어기의 해제(시작 시 1회), 감시, 반환(정상 종료 시 1회, 감쇠로) — 로봇 모드만 |
 | `config`, `types` | 설정 읽기, 공통 자료형 |
 
 `config/`는 로봇과 정책 설정, `tools/`는 점검 프로그램과 스크립트, `tests/`는 시험입니다.
