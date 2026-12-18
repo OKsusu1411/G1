@@ -57,10 +57,11 @@ std::uint32_t message_crc(const LowCmdMsg& message) {
 
 // Joint order -> motor slots. The slots without a motor stay zero with mode 0 (disabled), so nothing is ever commanded
 // there. mode_machine and mode_pr say how the slots and the ankle angles are meant; the CRC covers all of it.
-LowCmdMsg position_command(const JointArray& q_target, const JointArray& kp, const JointArray& kd) {
+LowCmdMsg position_command(std::uint8_t mode_machine, const JointArray& q_target, const JointArray& kp,
+                           const JointArray& kd) {
   LowCmdMsg message;  // all zero
   message.mode_pr(kModePr);
-  message.mode_machine(kModeMachine);
+  message.mode_machine(mode_machine);
   for (int i = 0; i < kJoints; ++i) {
     auto& motor = message.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
     motor.mode(1);
@@ -73,10 +74,10 @@ LowCmdMsg position_command(const JointArray& q_target, const JointArray& kp, con
 }
 
 // The same motor law with kp = 0 and q = 0.
-LowCmdMsg passive_command() {
+LowCmdMsg passive_command(std::uint8_t mode_machine) {
   JointArray kd;
   kd.fill(kPassiveKd);
-  return position_command({}, {}, kd);
+  return position_command(mode_machine, {}, {}, kd);
 }
 
 void CommandPublisher::start() {

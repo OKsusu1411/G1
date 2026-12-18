@@ -216,7 +216,7 @@ void normal(World& world) {
   CHECK_NEAR(world.inferences, 120, 4);  // one inference per cycle
 
   const LowCmdMsg command = world.last().message;
-  CHECK(command.crc() == message_crc(command) && command.mode_machine() == 10);
+  CHECK(command.crc() == message_crc(command) && command.mode_machine() == kRobotModeMachine);  // the robot's, back
   CHECK_NEAR(command.motor_cmd()[Received::kLeftElbow].q(), world.config.default_joint_pos[16] + 10, 1e-5);
   CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
   CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
@@ -275,7 +275,7 @@ void start_checks(World& world) {
   std::atomic<bool> sending{true};
   std::thread foreign([&] {
     while (sending) {
-      world.foreign.Write(position_command({}, {}, {}));  // not a command the controller sends itself
+      world.foreign.Write(position_command(kRobotModeMachine, {}, {}, {}));  // not a command the controller sends itself
       wait_ms(50);
     }
   });
@@ -372,7 +372,7 @@ void state_faults(World& world) {
 void foreign_command(World& world) {
   world.to_rl();
   const std::int64_t sent = now_ns();
-  world.foreign.Write(position_command({}, {}, {}));
+  world.foreign.Write(position_command(kRobotModeMachine, {}, {}, {}));
   wait_ms(300);
   CHECK(world.loop_ended && world.controller.load()->lost_authority());
   CHECK(world.last().time_ns - sent < 15'000'000);  // silent within a cycle

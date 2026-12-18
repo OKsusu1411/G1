@@ -17,8 +17,7 @@ namespace g1 {
 using LowStateMsg = unitree_hg::msg::dds_::LowState_;
 
 inline constexpr const char* kLowStateTopic = "rt/lowstate";
-inline constexpr std::uint8_t kModeMachine = 10;  // G1 23-DoF, model g1_23dof_mode_10
-inline constexpr std::uint8_t kModePr = 0;        // ankles in pitch / roll coordinates
+inline constexpr std::uint8_t kModePr = 0;  // ankles in pitch / roll coordinates; mode_machine is sent back as received
 
 // DDS networks. Simulation is always domain 1 on the loopback interface; nothing can change that.
 void open_simulation_network();
@@ -47,6 +46,7 @@ Reject decode(const LowStateMsg& message, RobotState& state);
 struct StateSnapshot {
   RobotState state;              // newest valid LowState
   Gamepad gamepad;               // of the same message
+  std::uint8_t mode_machine = 0;  // of the same message; every LowCmd carries it back unchanged, as the Unitree SDK does
   std::int64_t received_ns = 0;  // when it arrived; 0 = none yet
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
   // are over before it looks. A rejected message changes nothing here: it only makes the gap longer.

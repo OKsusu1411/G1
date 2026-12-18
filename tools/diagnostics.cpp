@@ -53,11 +53,10 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
   if (received == 0) return;
 
-  // LowCmd carries kModeMachine. The Unitree SDK (dds_wrapper g1_pub.h) and its examples send the received value;
-  // whether the robot accepts another one is not known. A G1 23-DoF reports 4, also one that is type 10 in the app.
-  line(verdict(newest.mode_machine() == g1::kModeMachine), "machine type",
-       "LowState mode_machine %d, g1_ctrl sends %d in LowCmd (the SDK sends the received value)",
-       int{newest.mode_machine()}, int{g1::kModeMachine});
+  // g1_ctrl sends this value back in LowCmd, as the Unitree SDK does. Its motor slots are those of the G1 23-DoF,
+  // which reports 4 (also one that is type 10 in the Explore app).
+  line("info", "machine type", "mode_machine %d (sent back unchanged in LowCmd; the slots of g1_ctrl are the G1 23-DoF's)",
+       int{newest.mode_machine()});
   line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
        int{newest.mode_pr()}, int{g1::kModePr});
   line(verdict(rejected == 0), "validity", "%llu valid, %llu rejected%s%s",

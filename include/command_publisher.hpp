@@ -27,16 +27,19 @@ inline constexpr const char* kLowCmdTopic = "rt/lowcmd";
 std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowState, see io.hpp
 
 // Both command functions build a complete LowCmd: motor mode 1 (enabled) for the 23 joints, dq = 0 and tau = 0;
-// every other slot stays mode 0 with all values zero. CRC included. Sending is CommandPublisher::publish.
+// every other slot stays mode 0 with all values zero. `mode_machine` is the one the robot reports in LowState, sent back
+// unchanged as in the Unitree SDK (the G1 23-DoF reports 4); mode_pr is kModePr. CRC included. Sending is
+// CommandPublisher::publish.
 
 // Damping only (kp = 0, so q has no effect): tau = -kd * dq_measured. It takes energy out of every motion, whatever the
 // pose is. It does not hold the robot up.
-LowCmdMsg passive_command();
+LowCmdMsg passive_command(std::uint8_t mode_machine);
 
 // Position PD towards `q_target` [rad] with stiffness `kp` [N m/rad] and damping `kd` [N m s/rad]. FixStand and RL both
 // use it with the training gains; the FSM gives the FixStand target, the policy the RL target. The target is not
 // clamped, as in the training: the policy makes torque through the distance between target and measured position.
-LowCmdMsg position_command(const JointArray& q_target, const JointArray& kp, const JointArray& kd);
+LowCmdMsg position_command(std::uint8_t mode_machine, const JointArray& q_target, const JointArray& kp,
+                           const JointArray& kd);
 
 class CommandPublisher {
  public:

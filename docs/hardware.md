@@ -25,7 +25,7 @@
 | 정책과 설정 | 워크스테이션에서 `ctest` 통과, 시뮬레이션 회귀 통과. 정책 파일과 게인이 학습 값과 같은지는 시험하지 않음([정책과 설정](policy.md)) |
 | Jetson에서 빌드와 시험 | Jetson에서 `ctest` |
 | Jetson의 시간 성능 | Jetson에서 `mode: sim`으로 `timeout -k 5 150 build/tests/test_loopback timing`(약 80초, 실제 정책 사용, `ctest`에는 없음): LowCmd 간격 p99 11 ms 이하, deadline miss 0.1 % 이하, write errors 0. 추론 시간(평균, p99, 최대)도 출력됨(합격 기준 미정). 간격은 루프백에서 잰 값이며 로봇 네트워크의 값이 아님. 제어기는 RL 명령의 나이를 제한하지 않음 |
-| 기종과 발목 방식 | 3절 `g1_diagnostics`의 `ankle mode`가 `ok`. **`machine type`은 해결되지 않음:** 로봇은 `mode_machine` 4를 보고하고 `g1_ctrl`은 LowCmd에 10을 보냄. Unitree SDK와 예제는 받은 값을 그대로 보냄. 로봇이 10을 받아들이는지 제조사에 확인하거나 송신 값을 정할 때까지 실행하지 않음([설명](architecture.md#이상-조건)) |
+| 기종과 발목 방식 | 3절 `g1_diagnostics`의 `ankle mode`가 `ok`, `machine type`이 G1 23-DoF의 값(이 로봇은 4). `g1_ctrl`은 받은 값을 LowCmd에 그대로 넣어 보냄(SDK와 같음). 슬롯 배치와 정책은 G1 23-DoF용이므로 다른 기종에서는 실행하지 않음([설명](architecture.md#이상-조건)) |
 | 모터 오류, 온도, 관절 각도의 부호와 영점 | 3절의 `motor status`, `temperature`, `joint` 줄을 로봇의 실제 자세와 비교 |
 | IMU 방향 | 로봇을 앞, 옆으로 기울이며 3절의 `pelvis IMU` 중력 방향 비교 |
 | 로봇 자체 제어기가 응답함 | 3절의 `motion service`가 `no answer`가 아님 |
@@ -60,7 +60,7 @@ build/g1_diagnostics eth0 5
 ```
 g1_diagnostics: listening for 5 s
 ok       LowState         2500 messages, 500 per second
-PROBLEM  machine type     LowState mode_machine 4, g1_ctrl sends 10 in LowCmd (the SDK sends the received value)
+info     machine type     mode_machine 4 (sent back unchanged in LowCmd; the slots of g1_ctrl are the G1 23-DoF's)
 ok       ankle mode       mode_pr 0, expected 0 (pitch / roll)
 ok       validity         2500 valid, 0 rejected
 ok       freshness        longest time without a valid message 4.1 ms
@@ -74,11 +74,11 @@ info     joint            slot  0 left_hip_pitch_joint        q  -0.312 rad, dq 
 …                         (23개 관절)
 info     LowCmd           4997 messages; the motion service is active now (it may send them; they must stop after the release)
 info     motion service   active mode: ai (g1_ctrl releases it)
-g1_diagnostics: 1 problem(s)
+g1_diagnostics: 0 problem(s)
 ```
 
-- 마지막 줄이 `0 problem(s)`이어야 합니다. `PROBLEM`으로 시작하는 줄이 있으면 실행하지 않고 원인을 해결합니다. 위 예는 2026-12-18의 실제 로봇과 같은 상태이며, `machine type`이 해결될 때까지는 실행하지 않습니다.
-- `machine type`: 로봇이 보고한 `mode_machine`과 `g1_ctrl`이 LowCmd에 넣는 값입니다. 같지 않으면 `PROBLEM`입니다. 받은 값으로 게인이나 송신 값을 바꾸지 않습니다.
+- 마지막 줄이 `0 problem(s)`이어야 합니다. `PROBLEM`으로 시작하는 줄이 있으면 실행하지 않고 원인을 해결합니다. 위 예는 2026-12-18의 실제 로봇과 같은 상태입니다.
+- `machine type`: 로봇이 보고한 `mode_machine`입니다. `g1_ctrl`은 이 값을 LowCmd에 그대로 넣어 보냅니다. G1 23-DoF는 4를 보고합니다. 게인과 정책은 이 값으로 바뀌지 않습니다.
 - `motor status` 줄은 오류가 있는 모터만 `PROBLEM`으로 나옵니다.
 - `motion service`는 로봇 자체 제어기의 상태입니다.
   - `active mode: <이름>`: 자체 제어기가 켜져 있습니다. `g1_ctrl`이 이를 해제합니다. **이 이름을 적어 둡니다.** 종료할 때 이 모드로 되돌립니다.
@@ -282,7 +282,7 @@ SSH, tmux, 무선 조종기는 안전장치가 아닙니다. 물리적 정지 �
 
 ## 7. 아직 확인되지 않은 것 (첫 실기 시험에서 관찰)
 
-- **LowCmd의 `mode_machine`:** 로봇은 4를 보고하고 `g1_ctrl`은 10을 보냄. 로봇이 받아들이는지, 어떤 값을 보내야 하는지(1절)
+- 받은 `mode_machine`(4)을 되돌려 보내는 LowCmd를 로봇이 받아들이는지(SDK 예제와 같은 방식)
 - 현재 펌웨어에서 `ReleaseMode`로 자체 제어기가 해제되는지, 해제 뒤 로봇이 어떻게 되는지(4.3)
 - 자체 제어기의 LowCmd(활성일 때 약 1 kHz, 2026-12-18 관찰)가 해제 뒤 멈추는지. 멈추지 않으면 `start refused … another LowCmd publisher`로 매번 거부됨
 - 해제 뒤에도 조종기의 기본 기능(L2 + B 등)이 남는지

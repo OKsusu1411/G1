@@ -69,7 +69,7 @@ int main() {
   corrupt.crc(corrupt.crc() ^ 1U);
   reader.receive(good);
   StateSnapshot snapshot = reader.read();
-  CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0);
+  CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0 && snapshot.mode_machine == kRobotModeMachine);
 
   // A rejected message is dropped: the sample and its time stay those of the last valid message
   reader.receive(corrupt);
@@ -126,10 +126,11 @@ int main() {
     kp[i] = 200 + v;
     kd[i] = 300 + v;
   }
-  const LowCmdMsg sent = position_command(q, kp, kd);
-  const LowCmdMsg passive = passive_command();
+  constexpr std::uint8_t kReported = 7;  // any value the robot reports goes back unchanged
+  const LowCmdMsg sent = position_command(kReported, q, kp, kd);
+  const LowCmdMsg passive = passive_command(kReported);
   for (const LowCmdMsg* command : {&sent, &passive}) {
-    CHECK(command->mode_machine() == 10 && command->mode_pr() == 0 && command->crc() == message_crc(*command));
+    CHECK(command->mode_machine() == kReported && command->mode_pr() == 0 && command->crc() == message_crc(*command));
     int used = 0;
     for (int slot = 0; slot < kMotorSlots; ++slot) {
       const auto& motor = command->motor_cmd()[static_cast<std::size_t>(slot)];
@@ -170,7 +171,7 @@ int main() {
   JointArray other = q;
   for (int i = 0; i < 13; ++i) {
     other[0] = static_cast<float>(20 + i);
-    publisher.publish(position_command(other, kp, kd));
+    publisher.publish(position_command(kRobotModeMachine, other, kp, kd));
   }
   wait_ms(50);
   CHECK(publisher.last_foreign_ns() == 0);

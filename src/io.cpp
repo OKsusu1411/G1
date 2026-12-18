@@ -158,6 +158,7 @@ void StateReader::receive(const LowStateMsg& message) {
   latest_.state = state;
   latest_.received_ns = now;
   latest_.gamepad = decode_gamepad(message.wireless_remote());
+  latest_.mode_machine = message.mode_machine();
   latest_.stop_pressed |= stop_pressed(latest_.gamepad);
   latest_.exit_pressed |= exit_pressed(latest_.gamepad);
 }

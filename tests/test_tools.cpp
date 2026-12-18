@@ -15,7 +15,7 @@ using namespace g1;
 
 namespace {
 
-std::atomic<int> lowcmds{0}, fault{0};  // fault 1: another machine type; 2: every 10th message corrupt, motor error
+std::atomic<int> lowcmds{0}, fault{0};  // fault 1: another mode_machine; 2: every 10th message corrupt, motor error
 std::atomic<int> buttons{0};              // 1: the emergency stop L2 + F1 + B; 2: L2 + B only
 
 void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
@@ -29,7 +29,7 @@ void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
     std::memcpy(message.wireless_remote().data() + 4, sticks, sizeof sticks);
     if (buttons == 1) message.wireless_remote() = gamepad_packet({Button::L2, Button::F1, Button::B});
     if (buttons == 2) message.wireless_remote() = gamepad_packet({Button::L2, Button::B});
-    if (fault == 1) message.mode_machine(4);
+    if (fault == 1) message.mode_machine(5);
     if (fault == 2) message.motor_state()[3].motorstate(0x80);
     seal(message);
     if (fault == 2 && tick % 10 == 0) message.crc(message.crc() + 1);
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
   std::thread([&] { fake_robot(state); }).detach();
 
   CHECK(run(diagnostics + " sim 2") == 0);
-  CHECK(says("ok       machine type     LowState mode_machine 10, g1_ctrl sends 10 in LowCmd") && says("0 rejected") &&
+  CHECK(says("info     machine type     mode_machine 4 (sent back unchanged in LowCmd") && says("0 rejected") &&
         says("right_wrist_roll_joint, 61 deg C"));
   CHECK(says("slot 18 left_elbow_joint") && says("q   1.250 rad") && says("0 problem(s)"));
   CHECK(says("sticks (0.10, 0.50) (0.20, 0.30)"));
@@ -84,9 +84,8 @@ int main(int argc, char** argv) {
   buttons = 0;
 
   fault = 1;
-  CHECK(run(diagnostics + " sim 1") == 1);
-  CHECK(says("PROBLEM  machine type     LowState mode_machine 4, g1_ctrl sends 10 in LowCmd") &&
-        says("0 rejected"));  // shown, not rejected
+  CHECK(run(diagnostics + " sim 1") == 0);
+  CHECK(says("info     machine type     mode_machine 5 (") && says("0 rejected"));  // shown, not rejected
   fault = 2;
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: crc") && says("PROBLEM  motor status     left_knee_joint: 0x80"));
@@ -96,7 +95,7 @@ int main(int argc, char** argv) {
   fault = 0;
   std::thread([&] {
     while (true) {
-      other_program.Write(position_command({}, {}, {}));
+      other_program.Write(position_command(kRobotModeMachine, {}, {}, {}));
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }).detach();

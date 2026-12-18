@@ -64,7 +64,7 @@
 - 시한, 기울기, 감쇠 값은 검토를 거친 값이며 설정 파일이 아니라 코드에 있습니다(`fsm.cpp`, LowState 시한은 `io.hpp`, 제어권 응답 시한은 `authority.hpp`, Passive 감쇠는 `command_publisher.cpp`).
 - 시뮬레이션에는 기울기 기준이 없습니다. 넘어짐 방지나 일어서기 정책은 크게 기운 자세에서도 동작해야 하기 때문입니다. 로봇 모드에서는 비상 정지, 지지 장치, 대체 보호 조건이 검증될 때까지 유지합니다. 따라서 **시뮬레이션에서 1 rad을 넘는 동작은 로봇 모드에서는 Passive로 중단됩니다.**
 - 목표 각도와 토크를 제한하지 않습니다.
-- 받은 `mode_machine`과 `mode_pr`은 확인하지 않습니다. LowCmd에는 `mode_machine` 10, `mode_pr` 0을 보냅니다. 실제 로봇(Explore 앱에서 기종 10)의 LowState는 `mode_machine` 4를 보고합니다. Unitree SDK(`dds_wrapper/robots/g1/g1_pub.h`)와 예제는 받은 값을 그대로 보내고, `unitree_rl_lab`의 G1 23-DoF 배포 코드는 4를 보냅니다. 로봇이 10이 담긴 LowCmd를 받아들이는지는 확인되지 않았습니다(`g1_diagnostics`의 `machine type`이 `PROBLEM`).
+- 받은 `mode_machine`과 `mode_pr`은 확인하지 않습니다. LowCmd의 `mode_machine`에는 가장 최근의 유효한 LowState가 보고한 값을 그대로 넣습니다. Unitree SDK 예제와 `dds_wrapper/robots/g1/g1_pub.h`가 이렇게 합니다(연구자 결정, 2026-12-18). 실제 로봇(Explore 앱에서 기종 10)은 4를 보고하고, `unitree_rl_lab`의 G1 23-DoF 배포 코드도 4를 보냅니다. `mode_pr`은 0(pitch / roll)으로 정해 보냅니다. 받은 값을 되돌려 보내도 모터 슬롯 배치, 관절 순서, 정책과 게인은 G1 23-DoF 그대로이므로, 다른 기종(예: 29-DoF는 5)에서는 이 제어기를 쓰지 않습니다. 로봇이 이 LowCmd를 받아들이는지는 아직 실기에서 확인하지 않았습니다.
 - RL 명령의 나이는 제한하지 않습니다. 추론이 오래 걸려도 보내기 직전의 최신 LowState가 20 ms 안이면, 추론을 시작할 때의 상태로 계산한 목표를 그대로 보냅니다. 추론 시간은 로봇의 컴퓨터에서 따로 확인해야 합니다([hardware.md](hardware.md)).
 - RL은 FixStand에서 언제든 켤 수 있습니다. 관절이 기본 자세에 닿았는지는 제어기가 확인하지 않으므로 운용자가 확인합니다.
 

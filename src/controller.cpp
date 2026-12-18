@@ -122,8 +122,9 @@ void Controller::run_cycle() {
   if (!fsm_.finished()) {  // after the end of the exit damping or a loss of authority nothing is sent
     // Passive damps; FixStand and RL hold their target with the training gains.
     const LowCmdMsg message = fsm_.mode() == Mode::Passive
-                                  ? passive_command()
-                                  : position_command(q_target, config_.joint_stiffness, config_.joint_damping);
+                                  ? passive_command(input.robot.mode_machine)
+                                  : position_command(input.robot.mode_machine, q_target, config_.joint_stiffness,
+                                                     config_.joint_damping);
 
     // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next
     //    cycle finds every event and reacts to it.

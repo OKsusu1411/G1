@@ -1,6 +1,6 @@
 # AGENTS.md — rules for coding agents
 
-Onboard controller for the Unitree G1 23-DoF (`mode_machine` 10), C++17. Start with `README.md`; details in `docs/`.
+Onboard controller for the Unitree G1 23-DoF (type 10 in the Explore app; LowState reports `mode_machine` 4, which every LowCmd sends back), C++17. Start with `README.md`; details in `docs/`.
 
 ## Hard boundaries
 - **Agents never run the hardware path.** Never start `g1_ctrl` unless its configuration file says `mode: sim`: check it before every start. Never set `mode: hw` in a file that a program reads. Never give `g1_diagnostics` anything but `sim`. This holds on loopback and in copies too. Never touch the robot network, the motion service or the Jetson. People do all hardware steps.
