@@ -40,6 +40,7 @@ struct World {
   std::atomic<bool> mixed{false};  // a message of another machine type 1 ms after every valid one
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
+  std::atomic<std::int64_t> first_fault_ns{0};  // start of the first failing inference; 0 = none yet
   std::atomic<bool> inferring{false};
   std::atomic<float> vx{0}, wz{0};     // velocity command in the newest observation
   std::atomic<int> episode_starts{0};  // observations as after a reset: empty history
@@ -127,6 +128,7 @@ struct World {
     inferring = true;
     wait_ms(inference_ms);
     inferring = false;
+    if (inference_fault != 0 && first_fault_ns == 0) first_fault_ns = now_ns();
     if (inference_fault == 1) throw std::runtime_error("test failure");
     Action action{};
     action[7] = 20;  // left elbow in policy order: target 1.309 + 0.5 * 20
@@ -270,10 +272,14 @@ void policy_faults(World& world) {
   world.to_rl();
   for (int fault : {1, 2}) {
     const std::size_t start = world.count();
+    world.first_fault_ns = 0;
     world.inference_fault = fault;
     world.expect_damping();
-    // Damping already in the cycle of the fault: never a command with the zero or NaN target of a failed step
-    for (const auto& command : world.since(start)) CHECK(command.policy() || command.damping());
+    // The command of the failing cycle is already damping: not its zero or NaN target, not the last RL target
+    const auto after = world.since(start);
+    const auto first = std::find_if(after.begin(), after.end(), [&](const auto& c) { return c.time_ns > world.first_fault_ns; });
+    CHECK(world.first_fault_ns != 0 && first != after.end() && first->damping());
+    for (const auto& command : after) CHECK(command.policy() || command.damping());
     world.inference_fault = 0;
     world.to_rl();
   }
