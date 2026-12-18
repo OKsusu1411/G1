@@ -32,7 +32,8 @@ class Controller {
   Controller(const Config& config, Policy::Inference inference);
 
   // Opens the topics, listens for 2 s and checks whether this program may begin to send. Throws if not. The network
-  // must be open. Nothing is sent here: run() sends the first command, and is called only if start() has returned.
+  // must be open. In hardware mode it first releases the robot's motion service (authority.hpp). Nothing is sent here:
+  // run() sends the first command, and is called only if start() has returned.
   void start();
   void run();  // the control loop; returns when the program should end
   void request_exit() { exit_requested_ = true; }  // for signal handlers: only sets an atomic flag

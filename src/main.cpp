@@ -31,6 +31,7 @@ int run() {
   if (config.hardware) {
     std::printf("g1_ctrl: THIS CONTROLS THE ROBOT on interface %s, DDS domain %d.\n"
                 "The robot must be supported, and a stop that does not depend on this program must be in reach.\n"
+                "It releases the robot's own motion controller: the robot goes limp.\n"
                 "If the start checks pass, it moves the joints to the default pose (FixStand) by itself after 2 s.\n"
                 "Type HARDWARE to go on: ",
                 config.network_interface.c_str(), g1::kHardwareDomain);
@@ -51,9 +52,10 @@ int run() {
   }
   std::signal(SIGPIPE, SIG_IGN);  // a closed terminal must not kill a controller that holds the robot
 
-  // 4. Start checks. They throw if this program must not command the motors; then nothing has been sent.
-  std::printf("g1_ctrl: %s mode, start checks for 2 s, nothing is sent yet\n",
-              config.hardware ? "HARDWARE" : "simulation");
+  // 4. Hardware mode: release of the robot's motion service. Then the start checks. Both throw if this program must
+  //    not command the motors; then nothing has been sent.
+  std::printf("g1_ctrl: %s, start checks for 2 s, nothing is sent yet\n",
+              config.hardware ? "HARDWARE mode, release of the motion service" : "simulation mode");
   std::fflush(stdout);
   controller.start();
 

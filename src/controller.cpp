@@ -42,7 +42,11 @@ Controller::Controller(const Config& config, Policy::Inference inference)
 void Controller::start() {
   reader_.start();
   publisher_.start();
-  if (config_.hardware) motion_service_.start();
+  if (config_.hardware) {  // control is taken only now, when everything else is ready; it throws if that fails
+    const std::string line = "g1_ctrl: " + release_motion_service() + "\n";
+    [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());
+    motion_service_.start();
+  }
 
   // Long enough to hear the robot, the motion service and any other program that commands the motors. What LowState
   // looked like while the connection was being made does not count; the last 0.5 s must be free of faults. A stop or

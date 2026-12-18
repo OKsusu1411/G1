@@ -19,8 +19,10 @@ endforeach()
 # These use DDS domain 1 on lo, one at a time.
 g1_test(test_io)
 g1_run(test_io $<TARGET_FILE:test_io>)
+g1_test(test_authority)  # a fake motion service; no robot
+g1_run(test_authority $<TARGET_FILE:test_authority>)
 g1_test(test_loopback)
-set(loopback_tests test_io)
+set(loopback_tests test_io test_authority)
 foreach(scenario normal start_checks policy_faults state_faults foreign_command gamepad stop_during_inference blocked_terminal blocked_pipe)
   g1_run(loopback_${scenario} $<TARGET_FILE:test_loopback> ${scenario})
   list(APPEND loopback_tests loopback_${scenario})
