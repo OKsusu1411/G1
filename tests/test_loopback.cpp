@@ -432,10 +432,14 @@ void timing(World& world) {
   print("  RL", rl);
   std::printf("inference (OnnxRunner::run), first one %.2f ms:\n", first_inference);
   print("  RL", stats(inference));
-  std::printf("the controller's counters follow below (limits: deadline misses 0.1 %% of the cycles, write errors 0)\n");
+  std::printf("the controller's counters follow below (checked: deadline misses at most 0.1 %% of the cycles, write errors 0)\n");
   CHECK(fixstand.count > 900 && rl.count > 5900 && inference.size() > 5900);  // FixStand 9.5 s, RL 59.5 s at 100 Hz
   CHECK(fixstand.p99 <= 11 && rl.p99 <= 11);
   world.exit();
+  unsigned long long cycles = 0, misses = 0, write_errors = 0;  // the controller has its counters only as text
+  CHECK(std::sscanf(world.controller.load()->report().c_str(), "cycles %llu, deadline misses %llu, write errors %llu",
+                    &cycles, &misses, &write_errors) == 3);
+  CHECK(cycles > 6000 && misses * 1000 <= cycles && write_errors == 0);
 }
 
 void stop_during_inference(World& world) {

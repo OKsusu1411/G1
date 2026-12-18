@@ -72,7 +72,7 @@ info     gamepad          buttons seen 0x0000, sticks (0.00, 0.00) (0.00, 0.00)
 info     gamepad packet   changed 0 times, last: …
 info     joint            slot  0 left_hip_pitch_joint        q  -0.312 rad, dq   0.000 rad/s
 …                         (23개 관절)
-info     LowCmd           4997 messages while the motion service is active (it may send them; they must stop after the release)
+info     LowCmd           4997 messages; the motion service is active now (it may send them; they must stop after the release)
 info     motion service   active mode: ai (g1_ctrl releases it)
 g1_diagnostics: 1 problem(s)
 ```
@@ -136,7 +136,7 @@ g1_ctrl: motion service released (was ai)
    - `motion service already released`: 이미 해제되어 있었습니다.
 3. 다시 2초 동안 검사합니다.
 
-해제 뒤의 검사에서는 LowCmd가 모두 멈춰 있어야 합니다. 자체 제어기의 LowCmd는 해제와 함께 멈춰야 하고, 계속 오면 다른 프로그램이 보내는 것으로 보고 `start refused, nothing was sent: another LowCmd publisher`로 끝납니다. 이때 로봇은 이미 해제되어 힘이 빠져 있습니다.
+해제 뒤의 검사에서는 LowCmd가 모두 멈춰 있어야 합니다. 자체 제어기의 LowCmd는 해제와 함께 멈춰야 하고, 계속 오면 다른 프로그램이 보내는 것으로 보고 `start refused, nothing was sent: another LowCmd publisher`로 끝납니다. 이때 자체 제어기는 이미 해제되었고, 로봇은 그 다른 프로그램의 명령을 받거나 힘이 빠진 상태입니다.
 
 이 단계에서 비상 정지 버튼(L2 + F1 + B), Select, Ctrl-C 중 하나를 누르면 시작하지 않고 끝납니다. 해제 중에 눌러도 다음 해제를 보내지 않고 끝나지만, **이미 보낸 해제는 되돌릴 수 없어 로봇의 힘이 빠져 있을 수 있습니다.**
 
@@ -228,7 +228,7 @@ own controller. Recover by hand with the robot's own procedure.
 | `start refused, nothing was sent: LowState: no valid message for 20 ms` | 상태가 끊기거나 잘못된 값이 옴 | 3절의 `validity`, `freshness` 확인 |
 | `start refused, nothing was sent: stop is pressed` | 검사 중 비상 정지 버튼이 눌림 | 버튼을 놓고 다시 실행 |
 | `start refused, nothing was sent: exit requested` | 검사 중 Select 또는 Ctrl-C | 다시 실행 |
-| `start refused, nothing was sent: another LowCmd publisher` | 해제 뒤에도(시뮬레이션: 시작 검사 중) 다른 프로그램이 모터 명령을 보냄. **로봇 모드에서는 이미 해제되어 힘이 빠져 있음** | 받친 채 그 프로그램을 끄고 3절의 `LowCmd` 확인. 다른 프로그램이 없는데도 나오면 자체 제어기의 LowCmd가 해제 뒤에도 계속되는 것: 연구자와 상의 |
+| `start refused, nothing was sent: another LowCmd publisher` | 해제 뒤에도(시뮬레이션: 시작 검사 중) 다른 프로그램이 모터 명령을 보냄. **로봇 모드에서는 자체 제어기가 이미 해제됨: 로봇은 그 프로그램의 명령을 받거나 힘이 빠져 있음** | 받친 채 그 프로그램을 끄고 3절의 `LowCmd` 확인. 다른 프로그램이 없는데도 나오면 자체 제어기의 LowCmd가 해제 뒤에도 계속되는 것: 연구자와 상의 |
 | `start refused, nothing was sent: motion service not confirmed released` | 해제 뒤 검사에서 자체 제어기 상태를 확인하지 못함 | 3절의 `motion service` 확인 |
 | `motion service does not answer; nothing was sent` | 자체 제어기가 응답하지 않음 | 로봇 상태 확인, 3절 다시 실행 |
 | `motion service still active (ai) after 3 releases; nothing was sent` | 해제가 받아들여지지 않음 | 로봇의 정식 절차로 상태 확인. 다시 시도하기 전에 연구자와 상의 |

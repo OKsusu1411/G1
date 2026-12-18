@@ -126,7 +126,7 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   const bool service_active = hardware && service.answered && g1::now_ns() - service.checked_ns <= g1::kAuthorityMaxAgeNs &&
                               !service.active_mode.empty();
   if (commands > 0 && service_active) {
-    line("info", "LowCmd", "%llu messages while the motion service is active (it may send them; they must stop after the "
+    line("info", "LowCmd", "%llu messages; the motion service is active now (it may send them; they must stop after the "
          "release)", static_cast<unsigned long long>(commands));
   } else {
     line(verdict(commands == 0), "LowCmd", "%llu messages from a program that commands the motors",
