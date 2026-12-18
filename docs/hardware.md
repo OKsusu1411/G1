@@ -1,117 +1,83 @@
-# 로봇에서 실행하기
+# Unitree G1 HW Deployment
 
-> **사람만 실행합니다.** 에이전트와 스크립트는 `mode: hw`로 실행하거나 로봇 네트워크에 접속하지 않습니다.
-> 이 절차는 아직 실제 로봇에서 확인되지 않았습니다. 아래의 화면 출력은 프로그램에 들어 있는 문구이며, 숫자와 모드 이름(`ai` 등)은 예시입니다.
+대상: Unitree G1 23-DoF / Jetson Orin NX
 
-전체 순서:
+> 실험 전, 로봇을 지지 장치에 고정하고, 프로그램과 독립적인 물리적 정지 수단을 확보한다.
 
-1. 사전 확인 (한 번)
-2. 워크스테이션에서 빌드와 시험
-3. 로봇 연결과 읽기 전용 점검 (`g1_diagnostics`)
-4. `g1_ctrl` 실행: 확인 입력 → 시작 검사 → 자체 제어기 해제 → FixStand
-5. 동작 확인: 자세, 비상 정지, FixStand 재진입
-6. 종료: Select → 감쇠 → 자체 제어기로 반환
-7. 설정을 `mode: sim`으로 되돌림
+## 0. 실행 절차 선택
 
-초기 시험에서는 **RL을 실행하지 않습니다.** 로봇을 지지 장치에 매단 상태에서 FixStand와 정지, 종료만 확인합니다.
+| 상황 | 실행할 절차 |
+| --- | --- |
+| 최초 설치, 새 Jetson 또는 로봇 | A. 전체 검증 |
+| SDK, Firmware, Controller, Policy, PD gain, 통신 설정 변경 | [build.md](build.md)의 Simulation 검증과 A의 영향 범위 재검증 |
+| 최초 검증 성공 후 동일 코드·환경·설정으로 반복 시험 | B. 간단 실행 |
 
-## 1. 사전 확인
+**Workflow**
 
-아래 항목이 하나라도 확인되지 않으면 `g1_ctrl`을 실행하지 않습니다. Passive와 FixStand도 모터 명령입니다.
-2026-12-18에 읽기 전용 진단(3절)으로 LowState, 모터 상태, 조종기 버튼과 스틱, 관절각, 골반 IMU를 확인했습니다(연구자 보고). 아래 표의 나머지 항목과 `g1_ctrl`의 실행은 아직 확인되지 않았습니다.
+- Start: LowState 검증 → 공식 Motion Service 해제 → 외부 LowCmd 부재 및 해제 확인 → FixStand.
+- End: Passive → 자체 LowCmd 송신 중단 → 기존 Motion Service 복구 → 공식 Damping.
 
-| 항목 | 확인 방법 |
-|---|---|
-| 정책과 설정 | 워크스테이션에서 `ctest` 통과, 시뮬레이션 회귀 통과. 정책 파일과 게인이 학습 값과 같은지는 시험하지 않음([정책과 설정](policy.md)) |
-| Jetson에서 빌드와 시험 | Jetson에서 `ctest` |
-| Jetson의 시간 성능 | Jetson에서 `mode: sim`으로 `timeout -k 5 150 build/tests/test_loopback timing`(약 80초, 실제 정책 사용, `ctest`에는 없음): LowCmd 간격 p99 11 ms 이하, deadline miss 0.1 % 이하, write errors 0. 추론 시간(평균, p99, 최대)도 출력됨(합격 기준 미정). 간격은 루프백에서 잰 값이며 로봇 네트워크의 값이 아님. 제어기는 RL 명령의 나이를 제한하지 않음 |
-| 기종과 발목 방식 | 3절 `g1_diagnostics`의 `ankle mode`가 `ok`, `machine type`이 G1 23-DoF의 값(이 로봇은 4). `g1_ctrl`은 받은 값을 LowCmd에 그대로 넣어 보냄(SDK와 같음). 슬롯 배치와 정책은 G1 23-DoF용이므로 다른 기종에서는 실행하지 않음([설명](architecture.md#이상-조건)) |
-| 모터 오류, 온도, 관절 각도의 부호와 영점 | 3절의 `motor status`, `temperature`, `joint` 줄을 로봇의 실제 자세와 비교 |
-| IMU 방향 | 로봇을 앞, 옆으로 기울이며 3절의 `pelvis IMU` 중력 방향 비교 |
-| 로봇 자체 제어기가 응답함 | 3절의 `motion service`가 `no answer`가 아님 |
-| 다른 LowCmd 발행자 없음 | 자체 제어기가 활성이면 그 LowCmd가 보임(3절의 `LowCmd`가 `info`). `g1_ctrl`은 해제 뒤 모든 LowCmd가 멈춰야 시작함. 자체 제어기가 none인데 `LowCmd`가 `PROBLEM`이면 다른 프로그램을 끔 |
-| 조종기 버튼 번호와 스틱 방향 | 3절의 `gamepad` 줄: 버튼을 하나씩 누르고, 스틱은 앞·오른쪽이 +, 놓으면 1 % 이내 |
-| 조종기가 꺼졌을 때의 값 | 스틱을 기울인 채 조종기를 끄고 3절의 `gamepad packet` 비교: 모두 0이 되는지, 마지막 값이 남는지. **마지막 값이 남으면 RL에서 속도 명령을 쓰지 않음**([설명](architecture.md#조종기-입력)) |
-| 조종기 버튼이 로봇 기본 기능과 겹치지 않음 | L2 + ↑, R1 + X, L2 + F1 + B, Select, 두 스틱. 제조사 문서를 확인하고, 로봇을 매단 채 `g1_ctrl` 없이 눌러 로봇이 반응하는지 확인 |
-| 펌웨어의 최소 명령 주기(이 제어기는 100 Hz)와 명령이 끊겼을 때의 동작 | 제조사 문의 |
-| 이 프로그램과 무관한 물리적 정지 수단 | 실제로 눌러서 확인 |
-| 로봇을 매달거나 받친 시험 환경 | 현장 확인 |
+## A. 최초 수행 — 전체 검증
 
-## 2. 워크스테이션에서 빌드와 시험
+### A1. Build 및 Offline 검증
+
+[build.md](build.md)의 환경 점검, Dependency, Configure/Build, CTest 및 Timing Benchmark를 마친다. 정책 파일과 관절 순서·PD 설정은 [policy.md](policy.md)에 따라 확인한다.
+
+### A2. HW 진단 및 사전 조건
+
+가장 먼저, 진단 도구를 사용한다.
 
 ```bash
-cmake -S . -B build -DUNITREE_SDK2_DIR=<SDK2 경로> -DONNXRUNTIME_ROOT=<ONNX Runtime 경로>
-cmake --build build -j 4
-ctest --test-dir build --output-on-failure
+cd ~/Repos/G1
+ip -br addr show eth0
+./build/g1_diagnostics eth0 5
 ```
 
-준비 방법은 [build.md](build.md)에 있습니다. 마지막 줄에 `100% tests passed`가 나와야 합니다. 이 단계는 `config/g1_23dof.yaml`이 `mode: sim`인 상태에서 합니다.
+| 항목 | 확인 기준 |
+| --- | --- |
+| Interface | 로봇 네트워크 연결 및 IP 확인(기본 Interface: eth0) |
+| LowState | 정상 수신 |
+| Validity | 데이터 유효, rejected 여부 확인 |
+| Freshness | 유효 State가 끊기지 않음(Controller의 State timeout 20 ms 이내) |
+| PR Mode | `mode_pr = 0` (Pitch/Roll) |
+| Machine type | 실제 G1 23-DoF 기종 및 LowState 수신값 확인 |
+| Motor | 23개 관절 슬롯 및 모터 오류·온도 확인 |
+| IMU / 관절 | 실제 자세, 축, 부호 및 영점 정합성 |
+| Gamepad | 버튼 수신, 스틱 방향 및 중립 |
+| Motion Service | 응답 및 기존 active mode 확인 |
+| LowCmd | 다른 Controller 없음, 공식 서비스 해제 뒤 기존 발행이 중단되어야 함 |
+| 최종 | `0 problem(s)` |
 
-## 3. 로봇 연결과 읽기 전용 점검
 
-로봇과 연결된 인터페이스(설정의 `network_interface`, 현재 `eth0`)로 실행합니다. 이 프로그램은 모터 명령을 보내지 않고, 로봇 자체 제어기를 해제하지도 않습니다.
+최초 실행이나 관련 환경 변경 시 추가로 확인할 사항:
+
+- Gamepad 단독 버튼, 스틱 부호(앞·오른쪽이 +), 중립(1% 이내), 조종기 연결 해제 시 마지막 값이 남는지 확인.
+- 조종기 기본 기능과 자체 바인딩의 중복 및 우선권을 제조사 문서와 현장 안전 절차에 따라 확인한다.
+- 로봇을 안전하게 지지하고 독립 정지 수단의 동작, 주변 공간, 조종기 중립 및 다른 Controller 미실행을 확인한다.
+
+각 사전 조건이 충족되어야 다음 단계로 진행한다.
+
+### A3. HW Mode 설정 및 Controller 실행
+
+`config/g1_23dof.yaml`의 다음 항목을 확인한다. 기존 학습 설정은 변경하지 않는다.
+
+```yaml
+mode: hw
+network_interface: "eth0"
+control_frequency_hz: 100
+```
+
+Mode만 변경한 경우 재빌드는 필요하지 않으며, 곧바로 아래 명령어를 통해 Controller를 실행한다.
 
 ```bash
-build/g1_diagnostics eth0 5
-```
-
-5초 동안 듣고 한 번 보고합니다. 출력 예:
-
-```
-g1_diagnostics: listening for 5 s
-ok       LowState         2500 messages, 500 per second
-info     machine type     mode_machine 4 (sent back unchanged in LowCmd; the slots of g1_ctrl are the G1 23-DoF's)
-ok       ankle mode       mode_pr 0, expected 0 (pitch / roll)
-ok       validity         2500 valid, 0 rejected
-ok       freshness        longest time without a valid message 4.1 ms
-info     motor slots      23 of 23 joints report mode 1, …
-info     temperature      hottest winding: left_knee_joint, 41 deg C
-info     pelvis IMU       tilt 0.031 rad, gravity in the pelvis frame (0.01, -0.03, -1.00), gyro (0.00, 0.00, 0.00) rad/s
-info     torso IMU        tilt 0.029 rad
-info     gamepad          buttons seen 0x0000, sticks (0.00, 0.00) (0.00, 0.00)
-info     gamepad packet   changed 0 times, last: …
-info     joint            slot  0 left_hip_pitch_joint        q  -0.312 rad, dq   0.000 rad/s
-…                         (23개 관절)
-info     LowCmd           4997 messages; the motion service is active now (it may send them; they must stop after the release)
-info     motion service   active mode: ai (g1_ctrl releases it)
-g1_diagnostics: 0 problem(s)
-```
-
-- 마지막 줄이 `0 problem(s)`이어야 합니다. `PROBLEM`으로 시작하는 줄이 있으면 실행하지 않고 원인을 해결합니다. 위 예는 2026-12-18의 실제 로봇과 같은 상태입니다.
-- `machine type`: 로봇이 보고한 `mode_machine`입니다. `g1_ctrl`은 이 값을 LowCmd에 그대로 넣어 보냅니다. G1 23-DoF는 4를 보고합니다. 게인과 정책은 이 값으로 바뀌지 않습니다.
-- `motor status` 줄은 오류가 있는 모터만 `PROBLEM`으로 나옵니다.
-- `motion service`는 로봇 자체 제어기의 상태입니다.
-  - `active mode: <이름>`: 자체 제어기가 켜져 있습니다. `g1_ctrl`이 이를 해제합니다. **이 이름을 적어 둡니다.** 종료할 때 이 모드로 되돌립니다.
-  - `active mode: none`: 이미 해제되어 있습니다. 이 경우 종료할 때 되돌릴 모드가 없어 로봇은 힘이 빠진 채로 남습니다.
-  - `PROBLEM … no answer`: 자체 제어기가 응답하지 않습니다. `g1_ctrl`도 시작을 거부합니다.
-- `LowCmd`: 자체 제어기가 활성이면 그 제어기가 보내는 LowCmd일 수 있어 `info`로 표시합니다(실제 로봇에서 약 1 kHz). 누가 보내는지는 이 도구로 구별할 수 없습니다. `g1_ctrl`은 해제 뒤 LowCmd가 0.5초 동안 없어야 시작합니다. 자체 제어기가 none이거나 응답이 없는데 LowCmd가 있으면 `PROBLEM`입니다. 다른 프로그램을 끕니다.
-
-## 4. 실행
-
-1절의 모든 항목이 확인되고 담당 연구자가 승인한 뒤에만 진행합니다.
-
-### 4.1 준비
-
-1. 로봇을 지지 장치에 매답니다. 자체 제어기가 해제되면 **로봇의 힘이 빠집니다.**
-2. 물리적 정지 수단을 손에 닿는 곳에 둡니다. 조종기를 켜고 두 스틱을 놓아 둡니다.
-3. `config/g1_23dof.yaml`에서 `mode` 한 줄만 바꿉니다. 이 변경은 커밋하지 않습니다. 인터페이스가 `eth0`이 아니면 `network_interface`도 바꿉니다.
-
-   ```yaml
-   mode: hw
-   ```
-
-4. 다시 빌드할 필요는 없습니다. 설정은 실행할 때 읽습니다.
-
-### 4.2 실행과 확인 입력
-
-```bash
+grep -E '^(mode|network_interface|control_frequency_hz|policy_path):' config/g1_23dof.yaml
 ./build/g1_ctrl
 ```
 
-정책과 네트워크 정보가 나오고 확인을 묻습니다.
+실행 확인 프롬프트:
 
-```
-g1_ctrl: policy …/checkpoint/agent_92000.onnx
+```text
+g1_ctrl: policy .../checkpoint/agent_92000.onnx
 g1_ctrl: THIS CONTROLS THE ROBOT on interface eth0, DDS domain 0.
 The robot must be supported, and a stop that does not depend on this program must be in reach.
 It releases the robot's own motion controller: the robot goes limp.
@@ -119,171 +85,127 @@ If the start checks pass, it moves the joints to the default pose (FixStand) by 
 Type HARDWARE to go on:
 ```
 
-- 인터페이스가 맞는지 확인합니다.
-- 로봇이 매달려 있는지 다시 확인한 뒤 `HARDWARE`를 입력하고 Enter를 누릅니다. **이 입력이 마지막 확인입니다.**
-- 다른 것을 입력하면 `g1_ctrl: not confirmed at a terminal, nothing was started`가 나오고 끝납니다. 아무것도 보내지 않았습니다.
+인터페이스, Policy, 로봇의 물리적 지지 상태 및 독립 정지 수단을 다시 확인하고 `HARDWARE`를 입력한다. 다른 입력은 실행을 취소하게끔 되어있다.
 
-### 4.3 시작 검사와 자체 제어기 해제 (약 4초)
+### A4. 제어권 인수 및 FixStand 진입
 
-```
+예상 출력:
+
+```text
 g1_ctrl: HARDWARE mode, start checks 2 s, release of the motion service, start checks 2 s, nothing is sent yet
 g1_ctrl: motion service released (was ai)
-```
-
-1. 2초 동안 LowState를 듣고 검사합니다.
-2. 자체 제어기를 해제합니다. 해제를 확인할 때까지 최대 3번 보냅니다(한 번에 약 5초).
-   - `motion service released (was ai)`: 해제했습니다. **이때 로봇의 힘이 빠집니다.** 괄호 안의 이름이 3절에서 적어 둔 이름과 같은지 봅니다.
-   - `motion service already released`: 이미 해제되어 있었습니다.
-3. 다시 2초 동안 검사합니다.
-
-해제 뒤의 검사에서는 LowCmd가 모두 멈춰 있어야 합니다. 자체 제어기의 LowCmd는 해제와 함께 멈춰야 하고, 계속 오면 다른 프로그램이 보내는 것으로 보고 `start refused, nothing was sent: another LowCmd publisher`로 끝납니다. 이때 자체 제어기는 이미 해제되었고, 로봇은 그 다른 프로그램의 명령을 받거나 힘이 빠진 상태입니다.
-
-이 단계에서 비상 정지 버튼(L2 + F1 + B), Select, Ctrl-C 중 하나를 누르면 시작하지 않고 끝납니다. 해제 중에 눌러도 다음 해제를 보내지 않고 끝나지만, **이미 보낸 해제는 되돌릴 수 없어 로봇의 힘이 빠져 있을 수 있습니다.**
-
-시작하지 못하면 이유가 한 줄 나오고 끝납니다. 모터 명령은 보내지 않았습니다. 5절의 표에서 이유를 찾아 해결한 뒤 다시 실행합니다.
-
-### 4.4 FixStand (3초)
-
-검사를 통과하면 조종기 안내와 함께 FixStand가 시작됩니다. 버튼을 누를 필요는 없습니다.
-
-```
-gamepad: L2 + Up FixStand | R1 + X RL | emergency stop (L2 + F1 + B) Passive | Select exit
-         left stick forward: vx | right stick left / right: wz
 g1_ctrl: start checks passed, FixStand: moving to the default pose
 ```
 
-- 관절이 현재 자세에서 기본 자세로 3초 동안 천천히 움직이는지 봅니다. 갑자기 튀면 즉시 비상 정지 버튼을 누릅니다.
-- 몸통이 1 rad 넘게 기울어 있으면 FixStand 대신 감쇠(Passive)로 시작합니다.
+1. LowState 시작 검사(2초).
+2. 공식 Motion Service 해제. **이때 로봇의 힘이 빠질 수 있다.**
+3. 해제 후 재검사(2초). 공식 서비스 해제 확인 및 외부 LowCmd가 최소 0.5초 동안 없는지 확인.
+4. 자동 FixStand 진입 후 3초간 현재 관절각에서 Default Pose로 보간하여 Tracking.
 
-  ```
-  g1_ctrl: start checks passed, Passive: damping is being sent (FixStand refused: bad orientation)
-  ```
+몸통 기울기가 1 rad를 초과하여 FixStand가 거부되면 Passive로 시작할 수 있다. 오류 또는 비정상적인 움직임이 발생하면 안전 상태를 확보하고 원인을 해결한다.
 
-  로봇의 자세를 바로 하고 L2 + ↑로 FixStand에 들어갑니다.
+### A5. Joystick 및 모드 검증 (RL 제외)
 
-### 4.5 동작 확인
+Gamepad 바인딩:
 
-FixStand가 끝나면(3초 뒤) 다음을 차례로 확인합니다. 버튼을 누를 때마다 한 줄씩 나옵니다.
+| 입력 | 기능 | 기대 동작 |
+| --- | --- | --- |
+| 입력 없음 | 최초 FixStand | Default Pose 유지 |
+| L2 + ↑ | FixStand 요청 | Passive → FixStand |
+| Select | 정상 종료 | 감쇠 후 제어권 반환 |
+| R1 + X | RL 요청 | 최초 검증에서는 사용하지 않음 |
+| L2 + F1 + B | 로봇 자체 비상 정지 | 로봇의 힘이 빠지고 재부팅 전까지 유지. 제어기는 반응하지 않음 |
 
-| 확인 | 조작 | 화면 | 로봇 |
-|---|---|---|---|
-| 기본 자세 | 없음 | 없음 | 모든 관절이 기본 자세에서 멈춰 있음 |
-| 비상 정지 | L2 + F1 + B | `g1_ctrl: FixStand -> Passive: user stop` | 힘이 빠지고 관절이 천천히 처짐(감쇠) |
-| 정지 유지 | 버튼을 모두 놓음 | 없음 | 다시 움직이지 않음 |
-| RL 거부 | Passive에서 R1 + X | `g1_ctrl: refused: RL: only from FixStand` | 그대로 감쇠 |
-| FixStand 재진입 | L2 + ↑ | `g1_ctrl: Passive -> FixStand: user` | 3초 동안 기본 자세로 움직임 |
+FixStand 완료 후 자세 유지를 확인한다. 비상 정지 후에는 제어기가 계속 실행되므로 Select로 종료하고, 로봇을 재부팅해야 다시 실행할 수 있다. 비상 정지 상태에서 제어권이 반환되는지는 확인되지 않았으므로 반환 로그와 실제 상태를 확인한다.
 
-**초기 시험에서는 R1 + X를 FixStand에서 누르지 않습니다.** RL은 따로 승인받은 뒤, 매단 상태에서 두 스틱을 놓고 FixStand가 끝난 뒤에 R1 + X로 켭니다(`g1_ctrl: FixStand -> RL: user`). 제어기는 FixStand가 끝났는지 확인하지 않습니다. 로봇을 내려놓는 것도 따로 승인받습니다.
+Passive는 Kp=0의 감쇠 명령을 계속 송신하며 Silent는 송신 중단이다. 
 
-### 4.6 종료 (Select)
+### A6. Select 정상 종료 및 제어권 반환
 
-로봇을 받친 상태에서 Select를 누릅니다. Ctrl-C도 같습니다.
+로봇을 지지한 채 Select를 누른다. Ctrl-C 역시 정상 종료 경로다.
 
-```
+예상 출력:
+
+```text
 g1_ctrl: exit requested: damping, then stop
 g1_ctrl: FixStand -> Passive: exit
 g1_ctrl: exit sequence complete; publishing stopped
-cycles 6012, deadline misses 0, write errors 0
+cycles ..., deadline misses ..., write errors ...
 g1_ctrl: control returned to the motion service (ai), damping (SelectMode 0, Damp 0, FSM 1)
 ```
 
-1. 2초 동안 감쇠 명령을 보냅니다. 이미 Passive였으면 `FixStand -> Passive` 줄은 나오지 않습니다.
-2. 모터 명령 송신을 멈춥니다(`publishing stopped`).
-3. 실행 통계가 나옵니다. `deadline misses`가 0.1 % 이하인지, `write errors`가 0인지 봅니다.
-4. 해제했던 자체 제어기(`ai`)를 다시 켜고, 감쇠 상태(조종기 L2 + B와 같음)로 넘깁니다.
-   - **자체 제어기가 켜진 직후, 감쇠가 받아들여지기 전까지 로봇이 움직이는지 지켜봅니다.** 현재 펌웨어에서 처음 확인하는 동작입니다.
-   - 마지막 줄이 `control returned … damping`이면 성공이고, 종료 코드는 0입니다.
+1. 약 2초 동안 Passive 명령 송신 후 송신 중단(이미 Passive인 경우 전환 로그 생략).
+2. 기존 Unitree Motion Service 복구.
+3. 공식 Damping Mode(L2 + B에 대응) 확인.
 
-반환하지 못하면 다음과 같이 나오고 종료 코드 1로 끝납니다. 다른 모드를 켜거나 모터 명령을 다시 보내지 않습니다.
+이후, 마지막 반환 로그와 실제 로봇 상태를 함께 확인한다.
 
-```
-g1_ctrl: CONTROL NOT RETURNED: <원인>.
-No other mode was selected and no LowCmd is sent: the robot may be limp or in an unknown state of its
-own controller. Recover by hand with the robot's own procedure.
+```bash
+echo $?
 ```
 
-로봇을 받친 채 원인을 읽고, 조종기나 제조사 앱의 정식 절차로 직접 복구합니다.
+| 종료 코드 | 의미 |
+| --- | --- |
+| 0 | 정상 종료(반환 로그 및 실제 상태도 확인) |
+| 1 | 시작 거부 또는 반환 실패 등 오류 |
+| 3 | 제어권 상실로 송신 종료, 반환하지 않음 |
 
-종료 코드는 `echo $?`로 볼 수 있습니다.
+반환 실패 시 자체 LowCmd를 재개하거나 다른 Motion Mode를 강제로 선택하지 않는다. 지원 장치를 유지하고 제조사의 공식 복구 절차를 따른다.
 
-| 종료 코드 | 뜻 |
-|---|---|
-| 0 | 요청대로 끝남(반환 성공, 또는 시뮬레이션) |
-| 1 | 오류. 시작 거부, 반환 실패 포함 |
-| 3 | 제어권을 잃어 송신을 멈추고 끝남. 반환하지 않음 |
 
-### 4.7 설정 되돌리기
+## B. 반복 수행 — 간단 실행
 
-`config/g1_23dof.yaml`을 `mode: sim`으로 되돌립니다. `git status`에 이 파일이 나오지 않아야 합니다.
+전체 최초 검증을 마쳤고 검증된 Binary, SDK, Firmware, Policy, 설정, 로봇 및 입력 장치가 동일한 경우에 적용한다. 전체 Build/CTest/Timing을 매번 반복하지 않되 현장 안전 조건과 읽기 전용 진단은 생략하지 않는다.
 
-## 5. 화면 문구와 대처
+### B1. 환경 및 HW 진단
 
-### 시작하지 못함 (모터 명령을 보내지 않음)
+```bash
+cd ~/Repos/G1
+git status -sb
+git log -1 --oneline
+ip -br addr show eth0
+./build/g1_diagnostics eth0 5
+```
 
-| 화면 | 뜻 | 대처 |
-|---|---|---|
-| `config: mode hw needs a network_interface` | 설정에 인터페이스가 없음 | `network_interface` 입력 |
-| `mode hw: standard output must be a terminal window, SSH or a pipe` | 출력이 파일 등으로 돌려짐 | 터미널에서 직접 실행 |
-| `start refused, nothing was sent: LowState: none received` | 로봇 상태가 오지 않음 | 케이블, 인터페이스, 로봇 전원 확인. 3절 다시 실행 |
-| `start refused, nothing was sent: LowState: no valid message for 20 ms` | 상태가 끊기거나 잘못된 값이 옴 | 3절의 `validity`, `freshness` 확인 |
-| `start refused, nothing was sent: stop is pressed` | 검사 중 비상 정지 버튼이 눌림 | 버튼을 놓고 다시 실행 |
-| `start refused, nothing was sent: exit requested` | 검사 중 Select 또는 Ctrl-C | 다시 실행 |
-| `start refused, nothing was sent: another LowCmd publisher` | 해제 뒤에도(시뮬레이션: 시작 검사 중) 다른 프로그램이 모터 명령을 보냄. **로봇 모드에서는 자체 제어기가 이미 해제됨: 로봇은 그 프로그램의 명령을 받거나 힘이 빠져 있음** | 받친 채 그 프로그램을 끄고 3절의 `LowCmd` 확인. 다른 프로그램이 없는데도 나오면 자체 제어기의 LowCmd가 해제 뒤에도 계속되는 것: 연구자와 상의 |
-| `start refused, nothing was sent: motion service not confirmed released` | 해제 뒤 검사에서 자체 제어기 상태를 확인하지 못함 | 3절의 `motion service` 확인 |
-| `motion service does not answer; nothing was sent` | 자체 제어기가 응답하지 않음 | 로봇 상태 확인, 3절 다시 실행 |
-| `motion service still active (ai) after 3 releases; nothing was sent` | 해제가 받아들여지지 않음 | 로봇의 정식 절차로 상태 확인. 다시 시도하기 전에 연구자와 상의 |
-| `release aborted (stop or exit), motion service not released; nothing was sent` | 첫 해제 전에 비상 정지 버튼, Select, Ctrl-C | 다시 실행 |
-| `release aborted (stop or exit) during the release, the robot may be limp; nothing was sent` | 해제 중 비상 정지 버튼, Select, Ctrl-C | **로봇의 힘이 빠져 있을 수 있음.** 받친 채 확인 |
-| `motion service stopped answering after ReleaseMode, the robot may be limp; nothing was sent` | 해제 뒤 응답이 끊김 | **로봇의 힘이 빠져 있을 수 있음.** 받친 채 확인 |
+진단 결과가 0 problems이며 A2의 현장 조건을 충족하는지 확인한다. 코드나 환경이 바뀌면 [build.md](build.md)의 재검증 기준을 적용한다.
 
-### 실행 중
+### B2. 실행
 
-| 화면 | 뜻 | 로봇 |
-|---|---|---|
-| `<모드> -> Passive: user stop` | 비상 정지 버튼 | 감쇠. 버튼을 놓아도 그대로 |
-| `<모드> -> Passive: bad orientation` | FixStand나 RL에서 몸통이 1 rad 넘게 기욺 | 감쇠 |
-| `<모드> -> Passive: LowState: …` | 로봇 상태가 끊기거나 잘못됨 | 감쇠 |
-| `<모드> -> Passive: policy fault: …` | 정책 계산 실패 | 감쇠 |
-| `refused: FixStand: bad orientation` | 기운 상태에서 L2 + ↑ | 그대로 감쇠 |
-| `refused: RL: only from FixStand` | Passive에서 R1 + X | 그대로 감쇠 |
-| `<모드> -> Silent: authority lost; publishing stopped (another LowCmd publisher)` | 다른 프로그램이 모터 명령을 보내기 시작함 | **즉시 송신 중단.** 이후 동작은 펌웨어와 다른 프로그램에 따름 |
-| `<모드> -> Silent: authority lost; publishing stopped (motion service not confirmed released)` | 자체 제어기가 다시 켜졌거나 확인되지 않음 | **즉시 송신 중단.** 다시 해제하지 않음 |
+YAML을 `mode: hw`로 변경하고 A3의 절차대로 실행한다.
 
-제어권을 잃으면(Silent) 감쇠 명령도 보내지 않고 바로 끝납니다. 마지막 줄은 `control not returned: authority was lost`이고 종료 코드는 3입니다.
+```bash
+grep -E '^(mode|network_interface|control_frequency_hz):' config/g1_23dof.yaml
+./build/g1_ctrl
+```
 
-### 종료할 때 (마지막 줄)
+A3의 확인 입력을 그대로 적용하며 FixStand 진입을 확인한다.
 
-| 화면 | 뜻 |
-|---|---|
-| `control returned to the motion service (ai), damping (…)` | 반환하고 감쇠를 확인함 |
-| `control not returned: no motion mode was active at the start, the robot stays limp` | 시작할 때 자체 제어기가 이미 해제되어 있어 되돌릴 모드가 없음 |
-| `control not returned: authority was lost` | 제어권을 잃어 반환하지 않음 |
-| `CONTROL NOT RETURNED: motion service does not answer` | 자체 제어기가 응답하지 않음 |
-| `CONTROL NOT RETURNED: a motion mode is already active (…), left as it is` | 그사이 다른 모드가 켜져 있어 건드리지 않음 |
-| `CONTROL NOT RETURNED: SelectMode(ai) returned …, but CheckMode reports '…'` | 자체 제어기를 켜지 못함 |
-| `CONTROL NOT RETURNED: motion service ai is active, but damping is not confirmed after 3 Damp (…)` | 켜졌지만 감쇠를 확인하지 못함. **로봇이 서거나 걷는 상태일 수 있음** |
-| `CONTROL NOT RETURNED: the active motion mode changed to '…' during the return` | 반환 중 다른 모드로 바뀜 |
-| `CONTROL NOT RETURNED: another LowCmd publisher appeared during the return` | `SelectMode` 직전에 다른 프로그램이 모터 명령을 보냄. 아무것도 선택하지 않음 |
-| `CONTROL NOT RETURNED: authority lost after the last command (…), nothing selected` | 송신을 멈춘 뒤 제어권 문제가 생겨 반환하지 않음 |
+### B3. 종료
 
-`CONTROL NOT RETURNED`가 나오면 로봇의 정식 절차로 직접 복구합니다.
+A6에 따라 Select로 종료하고 송신 중단, 제어권 반환 및 공식 Damping 확인, 종료 코드 확인을 수행한다.
 
-## 6. 비상 상황
+## C. 이상 상황 및 대처
 
-SSH, tmux, 무선 조종기는 안전장치가 아닙니다. 물리적 정지 수단을 항상 손에 닿는 곳에 둡니다.
+### 시작 거부
 
-| 상황 | 제어기의 동작 | 할 일 |
-|---|---|---|
-| 버튼을 눌러도 화면에 반응이 없음 | 제어 루프가 멈췄을 수 있음. 새 명령도 정지도 보낼 수 없고, 마지막 명령이 이미 로봇에 전달되었을 수 있음. 제어기는 알려 주지 않음 | **즉시 물리적 정지 수단 사용** |
-| 조종기 연결이 끊김 | 비상 정지 버튼을 쓸 수 없음. 속도 명령은 로봇이 보내는 값에 달려 있음(미확인) | Ctrl-C 또는 물리적 정지 수단 |
-| tmux 안에서 실행 중 SSH가 끊김 | **계속 제어함.** 조종기는 쓸 수 있고 Ctrl-C는 쓸 수 없음 | 조종기로 정지·종료하거나 물리적 정지 수단 |
-| tmux 없이 실행 중 SSH가 끊김 | 터미널이 닫힌 신호(SIGHUP)를 받으면 2초 감쇠 뒤 종료하고 반환. 서버가 끊김을 알아챌 때까지 늦어질 수 있음 | 로봇을 받치고 기다리거나 물리적 정지 수단 |
-| 제어기가 강제 종료됨(kill -9 등) | 즉시 송신 중단. 반환하지 않음. 이후 동작은 펌웨어에 따름(미확인) | 로봇을 받치고 정식 절차로 복구 |
+| 로그 | 확인 및 조치 |
+| --- | --- |
+| `config: mode hw needs a network_interface` | 실제 로봇과 연결된 Interface 확인 |
+| `start refused ... LowState: none received` / `no valid message for 20 ms` | 네트워크 및 읽기 전용 진단 확인 |
+| `start refused ... exit requested` | 현장 상태와 원인 확인, 재가동 승인 전 재실행하지 않음 |
+| `start refused ... another LowCmd publisher` | 공식 해제 후에도 LowCmd가 남음. 받친 채 발행자와 공식 서비스 상태 확인 |
+| `motion service not confirmed released` / `motion service does not answer` / `still active ... after 3 releases` | 제어권 해제 확인 실패. 공식 절차로 상태 확인 |
+| `release aborted ...` / `motion service stopped answering after ReleaseMode` | 해제 중 종료·응답 단절. 로봇이 힘을 잃었을 수 있으므로 지지 상태 유지 |
 
-## 7. 아직 확인되지 않은 것 (첫 실기 시험에서 관찰)
+### 실행 및 종료 중
 
-- 받은 `mode_machine`(4)을 되돌려 보내는 LowCmd를 로봇이 받아들이는지(SDK 예제와 같은 방식)
-- 현재 펌웨어에서 `ReleaseMode`로 자체 제어기가 해제되는지, 해제 뒤 로봇이 어떻게 되는지(4.3)
-- 자체 제어기의 LowCmd(활성일 때 약 1 kHz, 2026-12-18 관찰)가 해제 뒤 멈추는지. 멈추지 않으면 `start refused … another LowCmd publisher`로 매번 거부됨
-- 해제 뒤에도 조종기의 기본 기능(L2 + B 등)이 남는지
-- 반환할 때 `SelectMode` 직후 로봇이 어떤 상태로 시작하는지, `Damp`가 받아들여지는지(4.6)
+| 로그 또는 상황 | 의미 / 대처 |
+| --- | --- |
+| `-> Passive: bad orientation` / `LowState: ...` / `policy fault: ...` | 감쇠 전환. 원인을 확인하고 재가동 승인 전 재진입하지 않음 |
+| `refused: RL: only from FixStand` / `refused: FixStand: bad orientation` | 모드 전환 거부 |
+| `-> Silent: authority lost; publishing stopped` | 제어권 상실, 즉시 송신 중단 및 반환하지 않음 |
+| `control not returned: no motion mode was active at the start` | 시작 전에 해제 상태였음. 복구할 기존 서비스 없음 |
+| `CONTROL NOT RETURNED` | 서비스 응답/복구/Damping 확인/외부 발행자 등의 오류. 물리적 지지를 유지하며 공식 절차로 복구 |
+| 조종기나 터미널이 응답하지 않음, 예상 밖 움직임 | 즉시 독립 물리 정지 수단 사용 |
+| SSH 연결 끊김 | tmux 내부에서는 제어가 계속될 수 있고, SIGHUP 기반 종료도 지연될 수 있음 |
+| 강제 종료(kill -9 등) | 즉시 송신 중단, 제어권 반환 없음. 이후 동작은 펌웨어에 따름 |

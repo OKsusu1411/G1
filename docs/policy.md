@@ -1,30 +1,64 @@
-# 정책과 설정
+# Policy Deployment
 
-`config/g1_23dof.yaml`에는 제어에 쓰는 값만 있습니다: 제어 주기, 관절별 기본 자세와 게인, 정책 파일, 관절 순서, 이력 길이, 배율, 보행 위상 주기, 속도 명령 범위. 실행 모드와 로봇 네트워크 인터페이스도 여기에 있습니다. 시작할 때 한 번 읽습니다. 제어에 쓰는 값은 모두 정책을 학습한 환경의 값이므로 손으로 조정하지 않습니다. 자세와 게인은 float32로 사용하며, 파일의 짧은 소수는 학습 값과 float32에서 정확히 같습니다.
+## 1. ONNX Policy
 
-관절 배열의 순서는 `include/types.hpp`의 `kJointNames`와 같습니다. 안전 기준값은 설정에 없고 `src/fsm.cpp`, `include/io.hpp`(LowState 시한), `include/authority.hpp`(제어권 응답 시한), `src/command_publisher.cpp`(Passive 감쇠)에 있습니다.
+Policy 파일은 `checkpoint/`에 저장하고, `config/g1_23dof.yaml`의 `policy_path`에 지정한다. 경로는 YAML 파일의 위치를 기준으로 한다.
 
-## 제어기가 확인하는 것과 시험이 확인하는 것
+```yaml
+policy_path: ../checkpoint/<your/onnx/filename>
+```
 
-| 확인 | `g1_ctrl` 시작 시 | `ctest` |
-|---|---|---|
-| ONNX 파일을 읽을 수 있음, 텐서의 이름·자료형·크기 | 확인 (한 번 실행해 보고 ONNX Runtime이 거부) | 확인 |
-| 설정 항목의 유무·형식·배열 크기, 모든 관절이 한 번씩 나옴, 자세와 게인이 유한하고 게인이 양수 | 확인 | 확인 |
-| 설정 파일에 같은 항목이 두 번 나오지 않음, 이력 길이·배율·위상 주기·속도 범위의 값 | **확인하지 않음** | `test_config` |
-| 로봇이 G1 23-DoF(`mode_machine` 4)이고 `mode_pr`이 0. LowCmd는 받은 `mode_machine`을 그대로 보냄 | **확인하지 않음** | 시험 아님, `g1_diagnostics`로 확인 |
-| 정책 파일이 있고 추론 결과가 유한함 | 확인 | `test_policy` (파일이 없으면 실패) |
-| 관측 구성과 행동→관절 목표 계산이 학습 환경의 기록과 같음 (정책과 무관) | **확인하지 않음** | `test_policy_reference` (기록이 없으면 "Skipped") |
-| 게인, 기본 자세, 관절 순서, 배율, 주기가 학습 값과 같음 | **확인하지 않음** | **확인하지 않음** |
-| 어떤 정책 파일인지 (학습 내보내기와의 SHA-256), 정책의 출력이 학습 기록과 같음 | **확인하지 않음** | **확인하지 않음** |
+제어기는 ONNX Runtime CPU를 사용하여 100 Hz로 추론한다.
 
-초기 개발이 끝나 학습 내보내기(JSON)와의 비교, 정책 파일의 SHA-256 대조, 정책 출력 비교는 연구자의 결정으로 없앴습니다(2026-12-18). 크기가 같은 다른 정책이나 학습과 다른 게인으로도 시험과 제어기가 모두 통과합니다. 정책이나 설정을 바꾼 뒤에는 시뮬레이션(MuJoCo)으로 확인합니다.
+| Tensor | Name | Shape | Type |
+| --- | --- | --- | --- |
+| Input | observations | [1, N] | float32 |
+| Output | actions | [1, 23] | float32 |
 
-## 정책 바꾸기
+## 2. Policy Configuration
 
-1. ONNX 파일을 `checkpoint/agent_92000.onnx`로 교체합니다(이 파일은 저장소에 올라갑니다). 다른 이름이면 `policy_path`를 바꿉니다.
-2. 학습 값(게인, 기본 자세 등)이 달라졌으면 설정의 해당 항목을 학습 환경의 값으로 맞춥니다.
-3. `ctest`와 시뮬레이션을 다시 실행합니다. 학습 환경의 기록(`tests/data/o2_samples.bin`)이 없으면 `test_policy_reference`만 "Skipped"입니다. RL 시험 전에는 기록을 갖춘 환경에서 이 시험을 통과해야 합니다.
+`config/g1_23dof.yaml`의 다음 항목을 학습 환경과 일치시킨다.
 
-기존 정책과 텐서 크기가 같아도 관측의 의미나 관절 순서가 다를 수 있습니다. 학습 코드의 관측 구성이 바뀌었다면 `src/policy.cpp`와 학습 환경의 기록을 다시 비교해야 합니다.
+| 항목 | 의미 |
+| --- | --- |
+| `control_frequency_hz` | Policy 및 Control 주기(100 Hz 고정) |
+| `default_joint_pos` | 기본 관절 자세 [rad] |
+| `joint_stiffness`, `joint_damping` | Motor-side PD gain |
+| `history_length` | 현재 Observation을 제외한 과거 Frame 수 |
+| `action_scale` | Action의 관절 목표각 변환 배율 |
+| `gait_phase_period_s` | 보행 위상 주기 [s] |
+| `vx_range`, `wz_range` | 전진 속도 [m/s] 및 회전 속도 [rad/s] 명령 범위 |
+| `arm_joint_order`, `leg_joint_order` | 학습 Policy의 관절 순서 |
 
-현재 정책은 `checkpoint/agent_92000.onnx`입니다(2026-12-18 연구자가 교체).
+기본 자세 및 PD gain의 배열 순서는 `include/types.hpp`의 `kJointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
+
+## 3. Plain Observation 및 Action
+
+Arm Input과 Leg Input을 순서대로 연결한다. 각 Agent의 Frame은 다음 순서로 구성된다.
+
+1. Base angular velocity (3)
+2. Projected gravity (3)
+3. Velocity command (3)
+4. Gait phase (sin, cos, 2)
+5. Joint position offset from default (default joint pos + current joint pos)
+6. Joint velocity
+7. Previous raw action
+
+각 Agent의 Input은 현재 Frame과 과거 Frame(오래된 순서부터 최신 순서)을 연결한다. `history_length: 5`에서는 Arm 264개, Leg 282개이다. RL 진입 시 History, Previous Action 및 Gait Phase를 초기화한다.
+
+출력 Action은 Arm 11개, Leg 12개 순서이며, YAML의 관절 순서에 따라 실제 관절에 매핑한다.
+
+```text
+q_target = default_joint_pos + action_scale * action
+```
+
+## 4. Policy 교체
+
+1. 새 ONNX 파일을 `checkpoint/`에 배치하고 `policy_path`를 변경한다.
+2. 관절 순서, Observation 구성, 기본 자세, PD gain, Action 배율 및 제어 주기가 학습 환경과 일치하는지 확인한다.
+3. Observation 또는 Action의 의미·구성이 달라졌으면 `src/policy.cpp`를 변경한다. Tensor Shape가 동일하더라도 학습 환경과의 정합성을 확인한다.
+4. `mode: sim`에서 [build.md](build.md)의 CTest, MuJoCo 검증을 수행한다.
+
+YAML과 ONNX 파일은 프로그램 시작 시 로드된다. 파일만 변경한 경우 재빌드는 필요하지 않으며, 실행 중인 Controller를 정상 종료한 후 다시 실행한다. C++ 소스를 변경했다면 다시 빌드한다.
+
+실물 실행은 [hardware.md](hardware.md)의 사전 조건과 실행 절차를 따른다.
