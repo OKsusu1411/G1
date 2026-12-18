@@ -119,11 +119,45 @@ void refused_start(const Change& change, const std::string& reason) {
 }  // namespace
 
 int main() {
+  // ---- The start: FixStand from the pose read in the start checks, the same straight line as from Passive
+  for (bool hardware : {false, true}) {
+    Bench bench(hardware);  // only for its healthy inputs
+    Fsm fsm(with_mode(hardware));
+    FsmInput input = bench.healthy();
+    input.robot.state.q.fill(0.3F);
+    fsm.start(input);
+    CHECK(fsm.mode() == Mode::FixStand);
+    const auto events = fsm.take_events();
+    CHECK(events.size() == 1 && events[0] == "start checks passed, FixStand: moving to the default pose");
+    for (int i = 0; i < kJoints; ++i) {
+      const double q0 = config.default_joint_pos[i];
+      CHECK_NEAR(fsm.fixstand_target(input.now_ns)[i], 0.3, 1e-6);
+      CHECK_NEAR(fsm.fixstand_target(input.now_ns + 1500 * kMs)[i], (0.3 + q0) / 2, 1e-6);
+      CHECK_NEAR(fsm.fixstand_target(input.now_ns + 9000 * kMs)[i], q0, 1e-6);
+    }
+  }
+  for (bool hardware : {false, true}) {  // lying robot: the entry condition of FixStand holds at the start too
+    Bench bench(hardware);
+    Fsm fsm(with_mode(hardware));
+    FsmInput input = bench.healthy();
+    tip_over(input, 1.6);
+    fsm.start(input);
+    CHECK(fsm.mode() == (hardware ? Mode::Passive : Mode::FixStand));
+    const auto events = fsm.take_events();
+    CHECK(events.size() == 1 && (events[0].find("FixStand refused: bad orientation") != std::string::npos) == hardware);
+  }
+
   // ---- The normal way
   {
     Bench bench;
     bench.cycle();
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.sent && bench.saw("start checks passed, Passive"));
+    CHECK(bench.fsm.mode() == Mode::FixStand && bench.sent && bench.saw("start checks passed, FixStand"));
+    for (int k = 0; k < 1000; ++k) bench.cycle();  // 10 s: never RL by itself
+    CHECK(bench.fsm.mode() == Mode::FixStand && bench.sent);
+    bench.cycle([](auto& i) { i.requests.stop = true; i.requests.rl = true; });  // stop wins over RL
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("FixStand -> Passive: user stop"));
+    for (int k = 0; k < 100; ++k) bench.cycle();  // releasing the stop activates nothing
+    CHECK(bench.fsm.mode() == Mode::Passive);
 
     bench.cycle([](auto& i) { i.requests.rl = true; });
     CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("RL: only from FixStand"));
@@ -316,7 +350,7 @@ int main() {
       input.authority.last_not_released_ns = input.now_ns - 900 * kMs;
       fsm.start(input);
       fsm.update(input);
-      CHECK(fsm.mode() == Mode::Passive && fsm.may_publish(input));
+      CHECK(fsm.mode() == Mode::FixStand && fsm.may_publish(input));
       (foreign ? input.last_foreign_ns : input.authority.last_not_released_ns) = input.now_ns;
       CHECK(!fsm.may_publish(input));  // also before the very first command
       fsm.update(input);

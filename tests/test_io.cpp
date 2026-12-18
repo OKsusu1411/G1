@@ -94,12 +94,12 @@ int main() {
   snapshot = reader.read();
   CHECK(snapshot.gamepad.pressed(Button::X) && snapshot.gamepad.ly == 0.5F && snapshot.gamepad.rx == -0.25F);
   CHECK(!snapshot.stop_pressed && !snapshot.exit_pressed);
-  LowStateMsg damaged = with_gamepad(gamepad_packet({Button::L2, Button::B}));
+  LowStateMsg damaged = with_gamepad(gamepad_packet({Button::L2, Button::F1, Button::B}));
   damaged.wireless_remote()[20] ^= 1U;  // the packet is part of the CRC
   reader.receive(damaged);
   CHECK(!reader.read().stop_pressed && reader.read().gamepad.ly == 0.5F);
 
-  const LowStateMsg stop = with_gamepad(gamepad_packet({Button::L2, Button::B}));
+  const LowStateMsg stop = with_gamepad(gamepad_packet({Button::L2, Button::F1, Button::B}));
   const LowStateMsg exit = with_gamepad(gamepad_packet({Button::Select}));
   for (const auto& [pressed, flag] : {std::pair{&stop, &StateSnapshot::stop_pressed}, std::pair{&exit, &StateSnapshot::exit_pressed}}) {
     reader.receive(*pressed);

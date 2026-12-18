@@ -1,7 +1,9 @@
 // The state machine of the controller. It decides; it never touches DDS, threads or the clock.
 //
-//   start checks ──> Passive ──L2 + Up──> FixStand ──R1 + X──> RL
-//                       ^────────────────────┴──── stop (L2 + B) or fault ───┘
+//   start checks ──> FixStand ──R1 + X──> RL
+//   FixStand, RL ──stop or fault──> Passive ──L2 + Up──> FixStand
+//   At the start the mode is Passive instead of FixStand if the robot lies too far (hardware mode only).
+//   stop = the emergency stop button of the remote, which arrives as L2 + F1 + B
 //   any of these ── authority lost ──> Silent (nothing is sent any more, the program ends)
 //   any of these ── exit ──> Passive for 2 s, then Silent
 //
@@ -40,7 +42,8 @@ class Fsm {
  public:
   explicit Fsm(const Config& config) : config_(config) {}
 
-  // Before the control loop: may this program begin to send? Throws if not. Afterwards the mode is Passive.
+  // Before the control loop: may this program begin to send? Throws if not. Afterwards the mode is FixStand from the
+  // pose in `input`, or Passive if the robot lies too far (hardware mode).
   void start(const FsmInput& input);
 
   // The safety check and the transitions, once per cycle: faults first, then the operator's requests.

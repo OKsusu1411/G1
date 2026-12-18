@@ -24,7 +24,10 @@ Gamepad decode_gamepad(const std::array<std::uint8_t, 40>& packet) {
   return pad;
 }
 
-bool stop_pressed(const Gamepad& pad) { return pad.pressed(Button::L2) && pad.pressed(Button::B); }
+// The emergency stop button of the Unitree remote arrives as L2 + F1 + B.
+bool stop_pressed(const Gamepad& pad) {
+  return pad.pressed(Button::L2) && pad.pressed(Button::F1) && pad.pressed(Button::B);
+}
 
 bool exit_pressed(const Gamepad& pad) { return pad.pressed(Button::Select); }
 

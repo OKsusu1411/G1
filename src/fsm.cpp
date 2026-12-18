@@ -40,7 +40,17 @@ void Fsm::start(const FsmInput& input) {
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) refuse_start("another LowCmd publisher");
   foreign_at_start_ns_ = input.last_foreign_ns;
   not_released_at_start_ns_ = input.authority.last_not_released_ns;
-  events_.push_back("start checks passed, Passive: damping is being sent");
+
+  // The first mode is FixStand from the newest valid pose, with the same entry condition as from Passive. RL needs the
+  // operator's R1 + X.
+  if (tilted_too_far(input.robot.state)) {
+    events_.push_back("start checks passed, Passive: damping is being sent (FixStand refused: bad orientation)");
+    return;
+  }
+  fixstand_start_q_ = input.robot.state.q;
+  mode_start_ns_ = input.now_ns;
+  mode_ = Mode::FixStand;
+  events_.push_back("start checks passed, FixStand: moving to the default pose");
 }
 
 // ------------------------------------------------------------------------------------------------------- one cycle

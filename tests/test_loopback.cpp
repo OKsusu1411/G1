@@ -85,14 +85,14 @@ struct World {
   // Empty = started. Otherwise the reason of the refusal; then the control loop does not run, as in main().
   std::string start() {
     controller = new Controller(config, [this](const std::vector<float>& o) { return infer(o); });
-    const std::size_t before = damping_count();
+    const std::size_t before = own_count();
     std::string refusal;
     try {
       controller.load()->start();
     } catch (const std::runtime_error& error) {
       refusal = error.what();
     }
-    CHECK(damping_count() == before);  // not one command during the start checks
+    CHECK(own_count() == before);  // not one command during the start checks
     if (refusal.empty()) {
       loop = std::thread([this] {
         controller.load()->run();
@@ -102,9 +102,9 @@ struct World {
     }
     return refusal;
   }
-  std::size_t damping_count() {  // commands of the controller in Passive; the foreign ones of the tests have no damping
+  std::size_t own_count() {  // commands of the controller: they always have damping, the foreign ones of the tests none
     const std::lock_guard<std::mutex> lock(mutex);
-    return static_cast<std::size_t>(std::count_if(commands.begin(), commands.end(), [](const auto& c) { return c.damping(); }));
+    return static_cast<std::size_t>(std::count_if(commands.begin(), commands.end(), [](const auto& c) { return c.message.motor_cmd()[0].kd() > 0; }));
   }
 
   void hold(std::initializer_list<Button> buttons, float left_y = 0, float right_x = 0) {
@@ -173,13 +173,19 @@ struct World {
 
 void normal(World& world) {
   wait_ms(200);
-  CHECK(world.last().damping());  // Passive without any button
+  // Without any button: FixStand from the measured pose (the fake robot's joints are all at 0), training gains
+  const LowCmdMsg first = world.since(0).front().message;
+  for (int i = 0; i < kJoints; ++i) {
+    const auto& motor = first.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
+    CHECK(std::fabs(motor.q()) <= 0.02F && motor.kp() == world.config.joint_stiffness[i] &&
+          motor.kd() == world.config.joint_damping[i]);
+  }
   const std::size_t start = world.count();
   wait_ms(1000);
   CHECK_NEAR(world.count() - start, 100, 3);  // 100 Hz on the wire
-  world.press({Button::L2, Button::Up});
-  wait_ms(3100);
-  const LowCmdMsg stand = world.last().message;  // FixStand at the default pose, training gains
+  wait_ms(1900);
+  CHECK(world.inferences == 0 && !world.last().policy());  // never RL by itself
+  const LowCmdMsg stand = world.last().message;  // FixStand at the default pose after 3 s
   CHECK(stand.crc() == message_crc(stand));
   for (int i = 0; i < kJoints; ++i) {
     const auto& motor = stand.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
@@ -198,7 +204,7 @@ void normal(World& world) {
   CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
   CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
 
-  world.press({Button::L2, Button::B});
+  world.press({Button::L2, Button::F1, Button::B});
   world.expect_damping();
   CHECK(world.episode_starts == 1);
   world.to_rl();  // a second episode works, and starts with a reset
@@ -218,7 +224,7 @@ void start_checks(World& world) {
     if (refusal.find(reason) == std::string::npos) std::printf("refusal: '%s'\n", refusal.c_str());
     CHECK(refusal.find("start refused, nothing was sent") == 0 && refusal.find(reason) != std::string::npos);
     wait_ms(200);
-    CHECK(world.damping_count() == 0);
+    CHECK(world.own_count() == 0);
   };
   world.robot_on = false;
   refused("LowState: none received");
@@ -226,7 +232,7 @@ void start_checks(World& world) {
   world.corrupt = true;  // every message is rejected, so none is received
   refused("LowState: none received");
   world.corrupt = false;
-  world.hold({Button::L2, Button::B});
+  world.hold({Button::L2, Button::F1, Button::B});
   refused("stop is pressed");
   world.hold({Button::Select});
   refused("exit requested");
@@ -239,7 +245,7 @@ void start_checks(World& world) {
     refused(reason);
     early.join();
   };
-  refused_after_short_press({Button::L2, Button::B}, "stop is pressed");
+  refused_after_short_press({Button::L2, Button::F1, Button::B}, "stop is pressed");
   refused_after_short_press({Button::Select}, "exit requested");
   std::thread signal([&] {
     wait_ms(1000);
@@ -260,10 +266,10 @@ void start_checks(World& world) {
   sending = false;
   foreign.join();
 
-  world.hold({Button::L2, Button::Up});  // pressed during the checks: has no effect later, also while it stays down
+  world.hold({Button::L2, Button::Up});  // held during the checks: the start is the same
   CHECK(world.start().empty());
   wait_ms(200);
-  CHECK(world.damping_count() >= 25 && world.last().damping());
+  CHECK(world.own_count() >= 25 && !world.last().damping() && !world.last().policy());  // FixStand
   world.exit();
 }
 
@@ -362,7 +368,7 @@ void stop_during_inference(World& world) {
   for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
   wait_ms(1);
   const std::size_t start = world.count();
-  world.hold({Button::L2, Button::Up, Button::B});  // an activation together with the stop must not act after it
+  world.hold({Button::L2, Button::Up, Button::F1, Button::B});  // an activation together with the stop must not act after it
   wait_ms(100);
   for (const auto& command : world.since(start)) CHECK(command.damping());  // not even the target being computed
   world.expect_damping();
@@ -375,7 +381,7 @@ void stop_during_inference(World& world) {
   world.inference_ms = 8;
   wait_ms(100);
   for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
-  world.press({Button::L2, Button::B}, 4);
+  world.press({Button::L2, Button::F1, Button::B}, 4);
   wait_ms(50);
   world.expect_damping();
   world.exit();
@@ -388,11 +394,18 @@ void gamepad(World& world) {
     CHECK_NEAR(world.vx, vx, 1e-6);
     CHECK_NEAR(world.wz, wz, 1e-6);
   };
+  // the old stop chord L2 + B does nothing; the emergency stop button (L2 + F1 + B) stops
+  wait_ms(100);
+  world.hold({Button::L2, Button::B});
+  wait_ms(100);
+  CHECK(!world.last().damping());
+  world.press({Button::L2, Button::F1, Button::B});
+  world.expect_damping();
   // a chord acts once: what is still held after a stop does not activate again
   world.hold({Button::L2, Button::Up});
   wait_ms(100);
   CHECK(!world.last().damping());
-  world.hold({Button::L2, Button::Up, Button::B});
+  world.hold({Button::L2, Button::Up, Button::F1, Button::B});
   wait_ms(100);
   CHECK(world.last().damping());
   world.hold({Button::L2, Button::Up});
@@ -437,7 +450,7 @@ void blocked_output(World& world) {
   }
   CHECK_NEAR(world.count() - start, 50, 3);
   world.to_rl();
-  world.press({Button::L2, Button::B});
+  world.press({Button::L2, Button::F1, Button::B});
   world.expect_damping();
   world.exit();
 }

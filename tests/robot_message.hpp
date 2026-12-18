@@ -23,7 +23,7 @@ inline g1::LowStateMsg robot_message(std::uint32_t tick, const g1::JointArray& q
   return message;
 }
 
-// What the gamepad sends with these buttons held, e.g. {Button::L2, Button::B}. Sticks: right and forward positive.
+// What the gamepad sends with these buttons held, e.g. {Button::L2, Button::F1, Button::B}. Sticks: right and forward positive.
 inline std::array<std::uint8_t, 40> gamepad_packet(std::initializer_list<g1::Button> buttons, float left_y = 0,
                                                    float right_x = 0) {
   std::uint16_t bits = 0;
