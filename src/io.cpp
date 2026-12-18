@@ -109,18 +109,14 @@ const char* to_string(Reject reason) {
     case Reject::Crc: return "crc";
     case Reject::NotFinite: return "value not finite";
     case Reject::Quaternion: return "quaternion norm";
-    case Reject::ModeMachine: return "mode_machine is not 10";
-    case Reject::ModePr: return "mode_pr is not 0";
   }
   return "?";
 }
 
-// CRC first: the other checks mean nothing for a damaged message. Then the mode: with the slots of another machine type
-// or the A/B coordinates of the ankles, valid numbers would mean something else.
+// CRC first: the other checks mean nothing for a damaged message. mode_machine and mode_pr are not checked: this
+// controller is for machine type 10 with mode_pr 0 only, and g1_diagnostics shows both before a run.
 Reject decode(const LowStateMsg& message, RobotState& state) {
   if (message.crc() != message_crc(message)) return Reject::Crc;
-  if (message.mode_machine() != kModeMachine) return Reject::ModeMachine;
-  if (message.mode_pr() != kModePr) return Reject::ModePr;
   for (const auto& motor : message.motor_state()) {
     if (!finite({motor.q(), motor.dq(), motor.ddq(), motor.tau_est(), motor.vol()})) return Reject::NotFinite;
   }

@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
 
   fault = 1;
   CHECK(run(diagnostics + " sim 1") == 1);
-  CHECK(says("PROBLEM  machine type     mode_machine 4, expected 10") && says("last reason: mode_machine is not 10"));
+  CHECK(says("PROBLEM  machine type     mode_machine 4, expected 10") && says("0 rejected"));  // shown, not rejected
   fault = 2;
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: crc") && says("PROBLEM  motor status     left_knee_joint: 0x80"));

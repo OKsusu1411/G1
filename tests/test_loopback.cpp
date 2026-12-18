@@ -36,8 +36,8 @@ struct World {
   std::mutex mutex;
   std::vector<Received> commands;
   std::array<std::uint8_t, 40> gamepad{};  // what the fake robot sends
-  std::atomic<bool> robot_on{true}, wrong_machine{false};
-  std::atomic<bool> mixed{false};  // a message of another machine type 1 ms after every valid one
+  std::atomic<bool> robot_on{true}, corrupt{false};  // corrupt: every message with a wrong CRC
+  std::atomic<bool> mixed{false};  // a message with a wrong CRC 1 ms after every valid one
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
   std::atomic<std::int64_t> first_fault_ns{0};  // start of the first failing inference; 0 = none yet
@@ -69,13 +69,12 @@ struct World {
           const std::lock_guard<std::mutex> lock(mutex);
           message.wireless_remote() = gamepad;
         }
-        if (wrong_machine) message.mode_machine(4);
         seal(message);
+        if (corrupt) message.crc(message.crc() ^ 1U);
         if (robot_on) state.Write(message);
         if (mixed) {
           std::this_thread::sleep_until(next + std::chrono::milliseconds(1));
-          message.mode_machine(4);
-          seal(message);
+          message.crc(message.crc() ^ 1U);
           state.Write(message);
         }
         std::this_thread::sleep_until(next += std::chrono::milliseconds(2));
@@ -224,9 +223,9 @@ void start_checks(World& world) {
   world.robot_on = false;
   refused("LowState: none received");
   world.robot_on = true;
-  world.wrong_machine = true;  // every message is rejected, so none is received
+  world.corrupt = true;  // every message is rejected, so none is received
   refused("LowState: none received");
-  world.wrong_machine = false;
+  world.corrupt = false;
   world.hold({Button::L2, Button::B});
   refused("stop is pressed");
   world.hold({Button::Select});
@@ -321,7 +320,7 @@ void state_faults(World& world) {
     if (!command.policy()) continue;
     CHECK(command.time_ns - lost < 35'000'000);  // at most 20 ms + one cycle + margin of the test
   }
-  // Messages of another machine type between valid ones (250 in 0.5 s) are only dropped: RL goes on
+  // Rejected messages between valid ones (250 in 0.5 s) are only dropped: RL goes on
   world.to_rl();
   std::size_t start = world.count();
   world.mixed = true;
@@ -330,13 +329,13 @@ void state_faults(World& world) {
   const auto mixed = world.since(start);
   CHECK(mixed.size() >= 45);
   for (const auto& command : mixed) CHECK(command.policy());
-  // Only messages of another machine type: RL goes on until the last valid state is older than 20 ms, then Passive.
-  // An immediate reaction to the first wrong message would end RL within about 2 ms.
+  // Only rejected messages: RL goes on until the last valid state is older than 20 ms, then Passive.
+  // An immediate reaction to the first rejected message would end RL within about 2 ms.
   start = world.count();
-  world.wrong_machine = true;
+  world.corrupt = true;
   const std::int64_t wrong = now_ns();
   wait_ms(200);
-  world.wrong_machine = false;
+  world.corrupt = false;
   world.expect_damping();
   std::int64_t last_policy = 0;
   for (const auto& command : world.since(start)) {

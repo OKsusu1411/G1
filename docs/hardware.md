@@ -12,7 +12,7 @@
 | 설정과 정책이 맞음 | `ctest`의 `test_config`, `test_policy` 통과("Skipped"는 미확인). **제어기는 확인하지 않음** | 워크스테이션 확인 |
 | Jetson에서 빌드와 시험 통과 | `ctest` | 미확인 |
 | Jetson에서 시간 성능 | 시뮬레이션 모드의 종료 출력: deadline miss 0.1 % 이하. 전송 간격(p99 11 ms 이하)과 추론 시간은 별도 측정 필요. 제어기는 RL 명령의 나이를 제한하지 않음 | 미확인 |
-| `mode_machine` 10, `mode_pr` 0 | `g1_diagnostics` | 미확인 |
+| `mode_machine` 10, `mode_pr` 0. **제어기는 확인하지 않음** | `g1_diagnostics` | 미확인 |
 | 모터 오류, 온도, 관절 각도의 부호와 영점 | `g1_diagnostics` 값을 로봇의 실제 자세와 비교 | 미확인 |
 | IMU 방향 | 로봇을 앞, 옆으로 기울이며 `g1_diagnostics`의 중력 방향 비교 | 미확인 |
 | 로봇 자체 제어기가 해제됨 | `g1_diagnostics`의 motion service 항목. 해제는 사람이 로봇의 정식 절차로 수행 | 미확인 |

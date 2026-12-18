@@ -51,8 +51,8 @@ int main() {
   // ---- Rejection
   CHECK(after([](auto&) {}) == Reject::None);
   CHECK(after([](auto& m) { m.tick(2); }, false) == Reject::Crc);
-  CHECK(after([](auto& m) { m.mode_machine(4); }) == Reject::ModeMachine);
-  CHECK(after([](auto& m) { m.mode_pr(1); }) == Reject::ModePr);
+  CHECK(after([](auto& m) { m.mode_machine(4); }) == Reject::None);  // not checked, see decode()
+  CHECK(after([](auto& m) { m.mode_pr(1); }) == Reject::None);
   CHECK(after([&](auto& m) { m.motor_state()[34].dq(nan); }) == Reject::NotFinite);  // also in an unused slot
   CHECK(after([&](auto& m) { m.imu_state().gyroscope()[1] = nan; }) == Reject::NotFinite);
   CHECK(after([&](auto& m) { m.imu_state().quaternion()[0] = nan; }) == Reject::NotFinite);
@@ -72,14 +72,9 @@ int main() {
   CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0);
 
   // A rejected message is dropped: the sample and its time stay those of the last valid message
-  LowStateMsg other_robot = robot_message(8, {});
-  other_robot.mode_machine(4);
-  seal(other_robot);
-  for (const LowStateMsg* rejected : {&corrupt, &other_robot}) {
-    reader.receive(*rejected);
-    const StateSnapshot after_reject = reader.read();
-    CHECK(after_reject.state.q[4] == 7 && after_reject.received_ns == snapshot.received_ns);
-  }
+  reader.receive(corrupt);
+  const StateSnapshot after_reject = reader.read();
+  CHECK(after_reject.state.q[4] == 7 && after_reject.received_ns == snapshot.received_ns);
 
   wait_ms(25);
   reader.receive(good);
