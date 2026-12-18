@@ -1,5 +1,12 @@
-// Sending side of the robot interface: JointCommand -> LowCmd on rt/lowcmd. It also listens to that topic to notice
+// Sending side of the robot interface: motor commands as LowCmd on rt/lowcmd. It also listens to that topic to notice
 // another program that commands the motors.
+//
+// The PD controller runs inside the motors (motor-side PD):
+//   tau_motor = kp * (q - q_measured) + kd * (dq - dq_measured) + tau
+// We send q, dq, kp, kd and tau; the torque is computed by the robot, never here. The motor evaluates this law in its
+// own loop with its own measurements, also between two of our commands. That is why the gains are part of every
+// command, and why Passive is a command too and not the absence of one. What the motors do when commands stop is not
+// confirmed.
 #ifndef G1_COMMAND_PUBLISHER_HPP
 #define G1_COMMAND_PUBLISHER_HPP
 
@@ -10,7 +17,7 @@
 #include <unitree/robot/channel/channel_publisher.hpp>
 #include <unitree/robot/channel/channel_subscriber.hpp>
 
-#include "joint_command.hpp"
+#include "types.hpp"
 
 namespace g1 {
 
@@ -19,8 +26,17 @@ inline constexpr const char* kLowCmdTopic = "rt/lowcmd";
 
 std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowState, see io.hpp
 
-// Motor mode 1 (enabled) for the 23 joints; every other slot stays mode 0 with all values zero. CRC included.
-LowCmdMsg encode(const JointCommand& command);
+// Both command functions build a complete LowCmd: motor mode 1 (enabled) for the 23 joints, dq = 0 and tau = 0;
+// every other slot stays mode 0 with all values zero. CRC included. Sending is CommandPublisher::publish.
+
+// Damping only (kp = 0, so q has no effect): tau = -kd * dq_measured. It takes energy out of every motion, whatever the
+// pose is. It does not hold the robot up.
+LowCmdMsg passive_command();
+
+// Position PD towards `q_target` [rad] with stiffness `kp` [N m/rad] and damping `kd` [N m s/rad]. FixStand and RL both
+// use it with the training gains; the FSM gives the FixStand target, the policy the RL target. The target is not
+// clamped, as in the training: the policy makes torque through the distance between target and measured position.
+LowCmdMsg position_command(const JointArray& q_target, const JointArray& kp, const JointArray& kd);
 
 class CommandPublisher {
  public:

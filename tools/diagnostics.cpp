@@ -29,6 +29,7 @@ g1::LowStateMsg newest, newest_valid;
 ImuMsg torso;
 std::uint64_t received = 0, rejected = 0, torso_received = 0, commands = 0, packet_changes = 0;
 std::uint16_t buttons_seen = 0;
+g1::Reject last_reject = g1::Reject::None;
 
 int problems = 0;
 
@@ -58,7 +59,7 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
        int{newest.mode_pr()}, int{g1::kModePr});
   line(verdict(rejected == 0), "validity", "%llu valid, %llu rejected%s%s",
        static_cast<unsigned long long>(received - rejected), static_cast<unsigned long long>(rejected), rejected > 0 ? ", last reason: " : "",
-       rejected > 0 ? g1::to_string(robot.last_reject) : "");
+       rejected > 0 ? g1::to_string(last_reject) : "");
   if (robot.received_ns == 0) return;  // nothing valid to look at
 
   const std::int64_t gap_ns = std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns);
@@ -150,11 +151,13 @@ int run(const std::string& network, int seconds) {
     buttons_seen = static_cast<std::uint16_t>(buttons_seen | g1::decode_gamepad(newest.wireless_remote()).buttons);
     ++received;
     g1::RobotState state;
-    if (g1::decode(newest, state) == g1::Reject::None) {
+    const g1::Reject result = g1::decode(newest, state);
+    if (result == g1::Reject::None) {
       packet_changes += newest.wireless_remote() != newest_valid.wireless_remote() ? 1 : 0;
       newest_valid = newest;
     } else {
       ++rejected;
+      last_reject = result;
     }
   });
   torso_imu.InitChannel([](const void* message) {

@@ -7,10 +7,9 @@
 namespace g1 {
 
 // Reviewed safety values: a change needs its own evidence and review. See also kStateTimeoutNs (io.hpp),
-// kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (joint_command.cpp).
+// kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (command_publisher.cpp).
 constexpr std::int64_t kMs = 1'000'000;  // [ns]
 constexpr double kMaxTiltRad = 1;                           // hardware, FixStand and RL: more tilt than this is a fault
-constexpr int kMaxRejectStreak = 3;                         // this many invalid LowStates in a row are a fault
 constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose; RL is possible afterwards
 constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
 constexpr std::int64_t kCommandTimeoutNs = 30 * kMs;        // an RL command is not sent if its robot state is older
@@ -139,8 +138,6 @@ std::string Fsm::authority_problem(const FsmInput& input) const {
 
 std::string Fsm::state_problem(const FsmInput& input) const {
   const StateSnapshot& robot = input.robot;
-  if (robot.wrong_mode) return "wrong mode_machine or mode_pr";
-  if (robot.reject_streak >= kMaxRejectStreak) return std::string("invalid messages, ") + to_string(robot.last_reject);
   if (robot.received_ns == 0) return "none received";
   // The gap finds an interruption that was already over when this cycle looked.
   const std::int64_t longest_silence = std::max(input.now_ns - robot.received_ns, robot.longest_gap_ns);
@@ -198,13 +195,14 @@ std::vector<std::string> Fsm::take_events() { return std::exchange(events_, {});
 
 // ----------------------------------------------------------------------------------------------------------- command
 
-JointCommand Fsm::command(std::int64_t now_ns, const JointArray& q_target) const {
-  if (mode_ == Mode::RL) return set_policy_command(config_, q_target);
-  if (mode_ == Mode::FixStand) {
-    const double progress = static_cast<double>(now_ns - mode_start_ns_) / static_cast<double>(kFixStandDurationNs);
-    return set_fixstand_command(config_, fixstand_start_q_, progress);
+JointArray Fsm::fixstand_target(std::int64_t now_ns) const {
+  const double elapsed = static_cast<double>(now_ns - mode_start_ns_) / static_cast<double>(kFixStandDurationNs);
+  const double p = std::clamp(elapsed, 0.0, 1.0);  // 0 = pose at entry, 1 = default pose
+  JointArray q_target{};
+  for (int i = 0; i < kJoints; ++i) {
+    q_target[i] = static_cast<float>((1 - p) * fixstand_start_q_[i] + p * config_.default_joint_pos[i]);
   }
-  return set_passive_command();
+  return q_target;
 }
 
 }  // namespace g1

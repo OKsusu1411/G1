@@ -80,7 +80,7 @@ ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 
 | 상황 | 제어기의 반응 |
 |---|---|
-| L2 + B, LowState가 20 ms 넘게 끊김, 잘못된 메시지 연속 3회, 정책 실패 | Passive |
+| L2 + B, 유효한 LowState가 20 ms 넘게 없음, 정책 실패 | Passive |
 | 몸통이 1 rad 넘게 기울어짐 (로봇 모드의 FixStand와 RL만) | Passive |
 | 다른 프로그램이나 로봇 자체 제어기가 모터를 제어함 | 전송을 멈추고 종료 |
 | Select, Ctrl-C, 터미널 종료 | 2초 감쇠 후 종료 |
@@ -104,11 +104,11 @@ build/g1_diagnostics <인터페이스>
 | 파일 (`include/`, `src/`) | 역할 |
 |---|---|
 | `controller` | 100 Hz 제어 루프 |
-| `fsm` | 상태 전환과 모든 안전 판단 |
+| `fsm` | 상태 전환, 모든 안전 판단, FixStand 관절 목표 |
 | `gamepad` | 조종기 입력 해석, 버튼과 스틱의 기능 |
-| `policy` | 관측 구성, ONNX 추론, 관절 목표 |
-| `joint_command` | Passive, FixStand, RL의 모터 명령 |
-| `io`, `command_publisher` | 로봇 상태 수신과 검사, 명령 전송 |
+| `policy` | 관측 구성, ONNX 추론, RL 관절 목표 |
+| `command_publisher` | 모터 측 PD 명령(LowCmd) 구성과 전송 |
+| `io` | 로봇 상태 수신과 검사 |
 | `authority` | 로봇 자체 제어기가 해제되었는지 조회 |
 | `config`, `types` | 설정 읽기, 공통 자료형 |
 

@@ -4,7 +4,7 @@ build=$1
 status=0
 for program in g1_diagnostics; do
   symbols=$(nm -C "$build/$program") || { echo "FAIL: cannot read $program"; exit 1; }
-  if grep -E 'ChannelPublisher<|DataWriter<unitree_hg::msg::dds_::LowCmd_>|g1::CommandPublisher|g1::encode' <<<"$symbols"; then
+  if grep -E 'ChannelPublisher<|DataWriter<unitree_hg::msg::dds_::LowCmd_>|g1::CommandPublisher|g1::passive_command|g1::position_command' <<<"$symbols"; then
     echo "FAIL: $program contains code that sends"
     status=1
   fi

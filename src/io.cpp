@@ -152,20 +152,15 @@ void StateReader::start() {
 
 void StateReader::receive(const LowStateMsg& message) {
   RobotState state;
-  const Reject result = decode(message, state);  // outside the lock: the control loop must not wait for it
+  // Outside the lock: the control loop must not wait for it. A rejected message is dropped; if no valid one follows,
+  // the control loop finds the gap (kStateTimeoutNs).
+  if (decode(message, state) != Reject::None) return;
 
   const std::lock_guard<std::mutex> lock(mutex_);
-  if (result != Reject::None) {
-    latest_.last_reject = result;
-    latest_.reject_streak = std::max(latest_.reject_streak, ++current_streak_);
-    latest_.wrong_mode |= result == Reject::ModeMachine || result == Reject::ModePr;
-    return;
-  }
   const std::int64_t now = now_ns();
   if (latest_.received_ns != 0) latest_.longest_gap_ns = std::max(latest_.longest_gap_ns, now - latest_.received_ns);
   latest_.state = state;
   latest_.received_ns = now;
-  current_streak_ = 0;
   latest_.gamepad = decode_gamepad(message.wireless_remote());
   latest_.stop_pressed |= stop_pressed(latest_.gamepad);
   latest_.exit_pressed |= exit_pressed(latest_.gamepad);
@@ -176,9 +171,7 @@ StateSnapshot StateReader::read() {
   StateSnapshot result = latest_;
   result.stop_pressed |= stop_pressed(latest_.gamepad);  // pressed since the previous read, or still held
   result.exit_pressed |= exit_pressed(latest_.gamepad);
-  latest_.reject_streak = current_streak_;  // a streak that is still running goes on
   latest_.longest_gap_ns = 0;
-  latest_.wrong_mode = false;
   latest_.stop_pressed = false;
   latest_.exit_pressed = false;
   return result;

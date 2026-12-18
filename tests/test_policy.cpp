@@ -5,7 +5,6 @@
 
 #include "check.hpp"
 #include "config.hpp"
-#include "joint_command.hpp"
 #include "policy.hpp"
 #include "training_samples.hpp"
 
@@ -48,7 +47,7 @@ int main() {
   for (int entry = 0; entry < kJoints; ++entry) {
     Action action{};
     action[entry] = 20;
-    const JointArray target = set_policy_command(config, action_to_target(config, action)).q;
+    const JointArray target = action_to_target(config, action);
     const int joint = entry < 11 ? config.arm_joint_order[entry] : config.leg_joint_order[entry - 11];
     for (int i = 0; i < kJoints; ++i) CHECK_NEAR(target[i], config.default_joint_pos[i] + (i == joint ? 10 : 0), 1e-6);
   }

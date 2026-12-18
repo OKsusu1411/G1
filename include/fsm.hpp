@@ -20,7 +20,7 @@
 #include "config.hpp"
 #include "gamepad.hpp"
 #include "io.hpp"
-#include "joint_command.hpp"
+#include "types.hpp"
 
 namespace g1 {
 
@@ -58,8 +58,9 @@ class Fsm {
   bool finished() const { return mode_ == Mode::Silent; }
   bool lost_authority() const { return lost_authority_; }
 
-  // The command of the current mode. `q_target` is used in RL only.
-  JointCommand command(std::int64_t now_ns, const JointArray& q_target) const;
+  // FixStand: straight line from the pose at entry to the default pose, reached after 3 s and held afterwards. It
+  // brings the joints to the start pose of the policy; there is no balance control, the robot must be supported.
+  JointArray fixstand_target(std::int64_t now_ns) const;
 
   // Transitions and refusals since the last call, as text for the operator.
   std::vector<std::string> take_events();

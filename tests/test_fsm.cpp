@@ -124,8 +124,6 @@ int main() {
     Bench bench;
     bench.cycle();
     CHECK(bench.fsm.mode() == Mode::Passive && bench.sent && bench.saw("start checks passed, Passive"));
-    JointCommand command = bench.fsm.command(bench.now, {});
-    for (int i = 0; i < kJoints; ++i) CHECK(command.kp[i] == 0 && command.kd[i] == 3 && command.tau[i] == 0);
 
     bench.cycle([](auto& i) { i.requests.rl = true; });
     CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("only from a finished FixStand"));
@@ -133,23 +131,17 @@ int main() {
     bench.cycle([](auto& i) { i.requests.fixstand = true; i.robot.state.q.fill(0.4F); });
     CHECK(bench.fsm.mode() == Mode::FixStand);
     const std::int64_t start = bench.now;
-    for (int i = 0; i < kJoints; ++i) {  // straight line from the measured pose to the default pose, training gains
+    for (int i = 0; i < kJoints; ++i) {  // straight line from the measured pose to the default pose, then held
       const double q0 = config.default_joint_pos[i];
-      CHECK_NEAR(bench.fsm.command(start, {}).q[i], 0.4, 1e-6);
-      command = bench.fsm.command(start + 1500 * kMs, {});
-      CHECK_NEAR(command.q[i], (0.4 + q0) / 2, 1e-6);
-      CHECK(command.kp[i] == config.joint_stiffness[i] && command.kd[i] == config.joint_damping[i]);
-      CHECK(command.dq[i] == 0 && command.tau[i] == 0);
-      CHECK_NEAR(bench.fsm.command(start + 9000 * kMs, {}).q[i], q0, 1e-6);
+      CHECK_NEAR(bench.fsm.fixstand_target(start)[i], 0.4, 1e-6);
+      CHECK_NEAR(bench.fsm.fixstand_target(start + 1500 * kMs)[i], (0.4 + q0) / 2, 1e-6);
+      CHECK_NEAR(bench.fsm.fixstand_target(start + 9000 * kMs)[i], q0, 1e-6);
     }
     for (int k = 0; k < 298; ++k) bench.cycle();
     bench.cycle([](auto& i) { i.requests.rl = true; });  // 2.99 s
     CHECK(bench.fsm.mode() == Mode::FixStand && bench.saw("FixStand not finished"));
     bench.cycle([](auto& i) { i.requests.rl = true; });  // 3.00 s
     CHECK(bench.fsm.mode() == Mode::RL);
-    JointArray target{};
-    target[5] = 7;  // far outside the joint range: passed on unchanged
-    CHECK(bench.fsm.command(bench.now, target).q[5] == 7 && bench.fsm.command(bench.now, target).kp[5] == config.joint_stiffness[5]);
     bench.cycle();
     CHECK(bench.fsm.mode() == Mode::RL);
 
@@ -174,8 +166,6 @@ int main() {
   fault_in_rl([](auto& i) { i.requests.exit = true; }, Mode::Passive, "RL -> Passive: exit");
   fault_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive, "LowState: no valid message for 20 ms");
   fault_in_rl([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, Mode::Passive, "LowState: no valid message for 20 ms");
-  fault_in_rl([](auto& i) { i.robot.reject_streak = 3; i.robot.last_reject = Reject::Crc; }, Mode::Passive, "LowState: invalid messages, crc");
-  fault_in_rl([](auto& i) { i.robot.wrong_mode = true; }, Mode::Passive, "wrong mode_machine");
   fault_in_rl([](auto& i) { tip_over(i, 1.01); }, Mode::Passive, "bad orientation");
   fault_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive, "user stop");
 
@@ -223,7 +213,6 @@ int main() {
     const Change inside = [](auto& i) {
       i.robot.received_ns = i.now_ns - 20 * kMs;
       i.robot.longest_gap_ns = 20 * kMs;
-      i.robot.reject_streak = 2;
       i.authority.checked_ns = i.now_ns - 1000 * kMs;
       tip_over(i, 0.99);
     };
@@ -251,7 +240,7 @@ int main() {
     Bench bench;
     bench.to_rl();
     bench.fsm.policy_fault("broken");
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.fsm.command(bench.now, {}).kd[0] == 3);
+    CHECK(bench.fsm.mode() == Mode::Passive);
     bench.cycle();
     CHECK(bench.saw("RL -> Passive: policy fault: broken") && bench.fsm.mode() == Mode::Passive && bench.sent);
   }
@@ -278,7 +267,7 @@ int main() {
     const Change everything = [](auto& i) {
       i.last_foreign_ns = i.now_ns;
       i.requests.exit = i.requests.stop = true;
-      i.robot.wrong_mode = true;
+      i.robot.longest_gap_ns = 21 * kMs;
       tip_over(i, 2);
     };
     const auto without = [&](int removed) {
@@ -286,7 +275,7 @@ int main() {
         everything(i);
         if (removed >= 1) i.last_foreign_ns = 0;
         if (removed >= 2) i.requests.exit = false;
-        if (removed >= 3) i.robot.wrong_mode = false;
+        if (removed >= 3) i.robot.longest_gap_ns = 0;
         if (removed >= 4) tip_over(i, 0);
       };
     };
@@ -324,8 +313,6 @@ int main() {
   refused_start([](auto& i) { i.robot.received_ns = 0; }, "LowState: none received");
   refused_start([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, "LowState: no valid message for 20 ms");
   refused_start([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, "LowState: no valid message for 20 ms");
-  refused_start([](auto& i) { i.robot.reject_streak = 3; }, "LowState: invalid messages");
-  refused_start([](auto& i) { i.robot.wrong_mode = true; }, "LowState: wrong mode_machine");
   refused_start([](auto& i) { i.requests.stop = true; }, "stop is pressed");
   refused_start([](auto& i) { i.requests.exit = true; }, "exit requested");
   refused_start([](auto& i) { i.authority = {}; }, "motion service not confirmed released");

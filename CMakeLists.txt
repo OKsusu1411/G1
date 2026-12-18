@@ -61,8 +61,7 @@ add_library(g1_base STATIC src/io.cpp src/gamepad.cpp src/authority.cpp)  # rece
 target_include_directories(g1_base PUBLIC include)
 target_link_libraries(g1_base PUBLIC unitree_sdk)
 
-add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/fsm.cpp
-  src/joint_command.cpp src/policy.cpp)
+add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/fsm.cpp src/policy.cpp)
 target_link_libraries(g1_control PUBLIC g1_base onnxruntime ${YAML_CPP})
 
 add_executable(g1_ctrl src/main.cpp)

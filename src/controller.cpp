@@ -87,17 +87,21 @@ void Controller::run_cycle() {
   // 2. Safety checks, then the operator's requests.
   fsm_.update(input);
 
-  // 3. Compute the motor command. Outside RL the memory of the policy is kept empty, as at the start of a training
-  //    episode.
-  JointArray q_target{};  // used in RL only
+  // 3. Compute the motor command. The joint target comes from the policy in RL and from the FSM in FixStand. Outside RL
+  //    the memory of the policy is kept empty, as at the start of a training episode.
+  JointArray q_target{};
   if (fsm_.mode() == Mode::RL) {
-    q_target = run_policy(input.robot);
+    q_target = run_policy(input.robot);  // a policy fault switches to Passive already in this cycle
   } else {
     policy_.reset();
+    if (fsm_.mode() == Mode::FixStand) q_target = fsm_.fixstand_target(input.now_ns);
   }
 
   if (!fsm_.finished()) {  // after the end of the exit damping or a loss of authority nothing is sent
-    const LowCmdMsg message = encode(fsm_.command(input.now_ns, q_target));
+    // Passive damps; FixStand and RL hold their target with the training gains.
+    const LowCmdMsg message = fsm_.mode() == Mode::Passive
+                                  ? passive_command()
+                                  : position_command(q_target, config_.joint_stiffness, config_.joint_damping);
 
     // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next
     //    cycle finds every event and reacts to it.

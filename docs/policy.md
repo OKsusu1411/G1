@@ -2,7 +2,7 @@
 
 `config/g1_23dof.yaml`에는 제어에 쓰는 값만 있습니다: 제어 주기, 관절별 기본 자세와 게인, 정책 파일, 관절 순서, 이력 길이, 배율, 보행 위상 주기, 속도 명령 범위. 실행 모드와 로봇 네트워크 인터페이스도 여기에 있습니다. 시작할 때 한 번 읽습니다. 제어에 쓰는 값은 모두 정책을 학습한 환경의 값이므로 손으로 조정하지 않습니다. 자세와 게인은 float32로 사용하며, 파일의 짧은 소수는 학습 값과 float32에서 정확히 같습니다.
 
-관절 배열의 순서는 `include/types.hpp`의 `kJointNames`와 같습니다. 안전 기준값은 설정에 없고 `src/fsm.cpp`, `include/io.hpp`(LowState 시한), `include/authority.hpp`(제어권 응답 시한), `src/joint_command.cpp`(Passive 감쇠)에 있습니다.
+관절 배열의 순서는 `include/types.hpp`의 `kJointNames`와 같습니다. 안전 기준값은 설정에 없고 `src/fsm.cpp`, `include/io.hpp`(LowState 시한), `include/authority.hpp`(제어권 응답 시한), `src/command_publisher.cpp`(Passive 감쇠)에 있습니다.
 
 ## 제어기가 확인하는 것과 시험이 확인하는 것
 

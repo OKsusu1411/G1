@@ -68,29 +68,18 @@ int main() {
   LowStateMsg corrupt = good;
   corrupt.crc(corrupt.crc() ^ 1U);
   reader.receive(good);
-  for (int i = 0; i < 3; ++i) reader.receive(corrupt);
-  reader.receive(good);
   StateSnapshot snapshot = reader.read();
-  CHECK(snapshot.reject_streak == 3 && snapshot.last_reject == Reject::Crc && !snapshot.wrong_mode);
   CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0);
-  CHECK(reader.read().reject_streak == 0);
 
-  reader.receive(corrupt);  // a streak that goes on over a read keeps counting
-  reader.receive(corrupt);
-  CHECK(reader.read().reject_streak == 2);
-  reader.receive(corrupt);
-  CHECK(reader.peek().reject_streak == 3);
-  CHECK(reader.read().reject_streak == 3);
-  reader.receive(good);
-  reader.read();
-
-  LowStateMsg other_robot = good;
+  // A rejected message is dropped: the sample and its time stay those of the last valid message
+  LowStateMsg other_robot = robot_message(8, {});
   other_robot.mode_machine(4);
   seal(other_robot);
-  reader.receive(other_robot);
-  reader.receive(good);
-  CHECK(reader.read().wrong_mode);
-  CHECK(!reader.read().wrong_mode);
+  for (const LowStateMsg* rejected : {&corrupt, &other_robot}) {
+    reader.receive(*rejected);
+    const StateSnapshot after_reject = reader.read();
+    CHECK(after_reject.state.q[4] == 7 && after_reject.received_ns == snapshot.received_ns);
+  }
 
   wait_ms(25);
   reader.receive(good);
@@ -134,32 +123,38 @@ int main() {
   reader.receive(exit);
   CHECK(!reader.read().stop_pressed);
 
-  // ---- Encoding: 23 joints in mode 1, the 12 other slots zero
-  JointCommand command;
+  // ---- LowCmd: 23 joints in mode 1 with dq = tau = 0, the 12 other slots zero
+  JointArray q{}, kp{}, kd{};
   for (int i = 0; i < kJoints; ++i) {
     const auto v = static_cast<float>(i + 1);
-    command.q[i] = v;
-    command.dq[i] = 100 + v;
-    command.kp[i] = 200 + v;
-    command.kd[i] = 300 + v;
-    command.tau[i] = 400 + v;
+    q[i] = v;
+    kp[i] = 200 + v;
+    kd[i] = 300 + v;
   }
-  const LowCmdMsg sent = encode(command);
-  CHECK(sent.mode_machine() == 10 && sent.mode_pr() == 0 && sent.crc() == message_crc(sent));
-  int used = 0;
-  for (int slot = 0; slot < kMotorSlots; ++slot) {
-    const auto& motor = sent.motor_cmd()[static_cast<std::size_t>(slot)];
-    int joint = -1;
-    for (int i = 0; i < kJoints; ++i) joint = kJointSlots[i] == slot ? i : joint;
-    const auto v = static_cast<float>(joint + 1);
-    used += joint >= 0 ? 1 : 0;
-    const bool right = joint < 0 ? motor.mode() == 0 && motor.q() == 0 && motor.dq() == 0 && motor.kp() == 0 &&
-                                       motor.kd() == 0 && motor.tau() == 0 && motor.reserve() == 0
-                                 : motor.mode() == 1 && motor.q() == v && motor.dq() == 100 + v && motor.kp() == 200 + v &&
-                                       motor.kd() == 300 + v && motor.tau() == 400 + v;
-    CHECK(right);
+  const LowCmdMsg sent = position_command(q, kp, kd);
+  const LowCmdMsg passive = passive_command();
+  for (const LowCmdMsg* command : {&sent, &passive}) {
+    CHECK(command->mode_machine() == 10 && command->mode_pr() == 0 && command->crc() == message_crc(*command));
+    int used = 0;
+    for (int slot = 0; slot < kMotorSlots; ++slot) {
+      const auto& motor = command->motor_cmd()[static_cast<std::size_t>(slot)];
+      int joint = -1;
+      for (int i = 0; i < kJoints; ++i) joint = kJointSlots[i] == slot ? i : joint;
+      used += joint >= 0 ? 1 : 0;
+      if (joint < 0) {
+        CHECK(motor.mode() == 0 && motor.q() == 0 && motor.dq() == 0 && motor.kp() == 0 && motor.kd() == 0 &&
+              motor.tau() == 0 && motor.reserve() == 0);
+      } else if (command == &sent) {
+        const auto v = static_cast<float>(joint + 1);
+        CHECK(motor.mode() == 1 && motor.q() == v && motor.kp() == 200 + v && motor.kd() == 300 + v &&
+              motor.dq() == 0 && motor.tau() == 0);
+      } else {  // damping only
+        CHECK(motor.mode() == 1 && motor.q() == 0 && motor.kp() == 0 && motor.kd() == 3 && motor.dq() == 0 &&
+              motor.tau() == 0);
+      }
+    }
+    CHECK(used == 23);
   }
-  CHECK(used == 23);
 
   // ---- Own commands are recognised, foreign ones are not
   open_simulation_network();
@@ -173,14 +168,14 @@ int main() {
   wait_ms(100);
   CHECK(publisher.publish(sent));
   wait_ms(50);
-  CHECK(newest == command.q[0]);
+  CHECK(newest == q[0]);
   publisher.receive(sent);
   CHECK(publisher.last_foreign_ns() == 0);
 
-  JointCommand other = command;
+  JointArray other = q;
   for (int i = 0; i < 13; ++i) {
-    other.q[0] = static_cast<float>(20 + i);
-    publisher.publish(encode(other));
+    other[0] = static_cast<float>(20 + i);
+    publisher.publish(position_command(other, kp, kd));
   }
   wait_ms(50);
   CHECK(publisher.last_foreign_ns() == 0);

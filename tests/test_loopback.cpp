@@ -169,7 +169,18 @@ void normal(World& world) {
   const std::size_t start = world.count();
   wait_ms(1000);
   CHECK_NEAR(world.count() - start, 100, 3);  // 100 Hz on the wire
-  world.to_rl();
+  world.press({Button::L2, Button::Up});
+  wait_ms(3100);
+  const LowCmdMsg stand = world.last().message;  // FixStand at the default pose, training gains
+  CHECK(stand.crc() == message_crc(stand));
+  for (int i = 0; i < kJoints; ++i) {
+    const auto& motor = stand.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
+    CHECK(motor.q() == world.config.default_joint_pos[i] && motor.kp() == world.config.joint_stiffness[i] &&
+          motor.kd() == world.config.joint_damping[i]);
+  }
+  world.press({Button::R1, Button::X});
+  wait_ms(200);
+  CHECK(world.last().policy());
   wait_ms(1000);
   CHECK_NEAR(world.inferences, 120, 4);  // one inference per cycle
 
@@ -204,8 +215,8 @@ void start_checks(World& world) {
   world.robot_on = false;
   refused("LowState: none received");
   world.robot_on = true;
-  world.wrong_machine = true;
-  refused("LowState: wrong mode_machine");
+  world.wrong_machine = true;  // every message is rejected, so none is received
+  refused("LowState: none received");
   world.wrong_machine = false;
   world.hold({Button::L2, Button::B});
   refused("stop is pressed");
@@ -233,7 +244,7 @@ void start_checks(World& world) {
   std::atomic<bool> sending{true};
   std::thread foreign([&] {
     while (sending) {
-      world.foreign.Write(encode(JointCommand{}));
+      world.foreign.Write(position_command({}, {}, {}));  // not a command the controller sends itself
       wait_ms(50);
     }
   });
@@ -298,21 +309,30 @@ void state_faults(World& world) {
     if (!command.policy()) continue;
     CHECK(command.time_ns - lost < 35'000'000);  // at most 20 ms + one cycle + margin of the test
   }
-  // one single message of another machine type
+  // Messages of another machine type between valid ones are only dropped: RL goes on
   world.to_rl();
   LowStateMsg other = robot_message(1);
   other.mode_machine(4);
   seal(other);
-  for (int i = 0; i < 3; ++i) world.state.Write(other);  // three, because DDS may drop one that is overwritten
+  for (int i = 0; i < 5; ++i) world.state.Write(other);
+  wait_ms(100);
+  CHECK(world.last().policy());
+  // Only messages of another machine type: no valid state, so the 20 ms limit ends RL
+  world.wrong_machine = true;
+  const std::int64_t wrong = now_ns();
+  wait_ms(200);
+  world.wrong_machine = false;
   world.expect_damping();
+  for (const auto& command : world.since(0)) {
+    if (command.policy()) CHECK(command.time_ns - wrong < 35'000'000);
+  }
   world.exit();
 }
 
 void foreign_command(World& world) {
-  const JointCommand zero{};
   world.to_rl();
   const std::int64_t sent = now_ns();
-  world.foreign.Write(encode(zero));
+  world.foreign.Write(position_command({}, {}, {}));
   wait_ms(300);
   CHECK(world.loop_ended && world.controller.load()->lost_authority());
   CHECK(world.last().time_ns - sent < 15'000'000);  // silent within a cycle

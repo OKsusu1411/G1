@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
   fault = 0;
   std::thread([&] {
     while (true) {
-      other_program.Write(encode(JointCommand{}));
+      other_program.Write(position_command({}, {}, {}));
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }).detach();

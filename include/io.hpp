@@ -49,11 +49,8 @@ struct StateSnapshot {
   Gamepad gamepad;               // of the same message
   std::int64_t received_ns = 0;  // when it arrived; 0 = none yet
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
-  // are over before it looks.
-  int reject_streak = 0;           // most rejected messages in a row
-  Reject last_reject = Reject::None;  // why the newest rejected message was rejected
+  // are over before it looks. A rejected message changes nothing here: it only makes the gap longer.
   std::int64_t longest_gap_ns = 0;  // longest time between two valid messages
-  bool wrong_mode = false;          // a message with correct CRC came from another machine type or PR mode
   bool stop_pressed = false;        // L2 + B was or is pressed on the gamepad
   bool exit_pressed = false;        // the same for Select
 };
@@ -74,7 +71,6 @@ class StateReader {
  private:
   std::mutex mutex_;  // protects everything below except the subscriber
   StateSnapshot latest_;
-  int current_streak_ = 0;  // rejected messages in a row until now
 
   unitree::robot::ChannelSubscriber<LowStateMsg> subscriber_{kLowStateTopic};
 };

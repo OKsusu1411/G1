@@ -11,6 +11,8 @@
 namespace g1 {
 namespace {
 
+constexpr float kPassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
+
 // Memory layout of the LowCmd class, see WireLowState in io.cpp.
 struct WireMotorCmd {
   std::uint8_t mode;
@@ -55,21 +57,26 @@ std::uint32_t message_crc(const LowCmdMsg& message) {
 
 // Joint order -> motor slots. The slots without a motor stay zero with mode 0 (disabled), so nothing is ever commanded
 // there. mode_machine and mode_pr say how the slots and the ankle angles are meant; the CRC covers all of it.
-LowCmdMsg encode(const JointCommand& command) {
+LowCmdMsg position_command(const JointArray& q_target, const JointArray& kp, const JointArray& kd) {
   LowCmdMsg message;  // all zero
   message.mode_pr(kModePr);
   message.mode_machine(kModeMachine);
   for (int i = 0; i < kJoints; ++i) {
     auto& motor = message.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
     motor.mode(1);
-    motor.q(command.q[i]);
-    motor.dq(command.dq[i]);
-    motor.tau(command.tau[i]);
-    motor.kp(command.kp[i]);
-    motor.kd(command.kd[i]);
+    motor.q(q_target[i]);
+    motor.kp(kp[i]);
+    motor.kd(kd[i]);
   }
   message.crc(message_crc(message));
   return message;
+}
+
+// The same motor law with kp = 0 and q = 0.
+LowCmdMsg passive_command() {
+  JointArray kd;
+  kd.fill(kPassiveKd);
+  return position_command({}, {}, kd);
 }
 
 void CommandPublisher::start() {
