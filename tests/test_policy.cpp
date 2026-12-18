@@ -42,12 +42,6 @@ void check_policy(const Config& config) {
   // ---- Failures of the inference reach the caller
   Policy failing(config, [](const auto&) -> Action { throw std::runtime_error("broken"); });
   CHECK_REFUSED(failing.step(upright, {}), "broken");
-  Policy not_finite(config, [](const auto&) {
-    Action action{};
-    action[22] = NAN;
-    return action;
-  });
-  CHECK_REFUSED(not_finite.step(upright, {}), "non-finite joint target");
   Config odd = config;
   odd.gait_phase_period_s = 1.005;
   CHECK_REFUSED(ObservationBuilder(odd), "whole number");

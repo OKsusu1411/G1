@@ -81,8 +81,7 @@ ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 
 | 상황 | 제어기의 반응 |
 |---|---|
-| 유효한 LowState가 20 ms 넘게 없음, 정책 실패 | Passive |
-| 몸통이 1 rad 넘게 기울어짐 (로봇 모드의 FixStand와 RL만) | Passive |
+| 유효한 LowState가 20 ms 넘게 없음, 추론 실패 | Passive |
 | 다른 프로그램이나 로봇 자체 제어기가 모터를 제어함 | 전송을 멈추고 종료 |
 | Select, Ctrl-C, 터미널 종료 | 2초 감쇠 후 전송 중단. 로봇 모드에서는 시작 때 해제한 자체 제어기를 다시 켜고 감쇠 상태로 넘긴 뒤 종료 |
 

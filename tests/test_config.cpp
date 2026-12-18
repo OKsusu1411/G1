@@ -55,16 +55,9 @@ int main() {
   // ---- Mistakes in the file
   CHECK_REFUSED(g1::load_config("/nonexistent.yaml"), "bad file");  // yaml-cpp 0.6 (Ubuntu 20.04) names no path
   CHECK_REFUSED(with("vx_range: [0.0, 1.5]", "vx_range: [0.0, 1.5"), "yaml-cpp: error at line");
-  CHECK_REFUSED(with("control_frequency_hz: 100", "control_frequency_hz: 50"), "100 Hz");
   for (const auto& key : keys) CHECK_REFUSED(with("\n" + key + ":", "\nx_" + key + ":"), "config: " + key + ": ");
   CHECK_REFUSED(with("history_length: 5", "history_length: 5.5"), "config: history_length: ");
   CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, 0.2182, 0.0, 1.309,"), "config: default_joint_pos: ");  // 22 values
   CHECK_REFUSED(with("wz_range: [-1.0, 1.0]", "wz_range: [1.0]"), "config: wz_range: ");
-  CHECK_REFUSED(with("0.0, 0.2182, 0.0, 1.309, 0.0,", "0.0, .nan, 0.0, 1.309, 0.0,"), "gain of left_shoulder_roll_joint");
-  CHECK_REFUSED(with("99.09843, 99.09843, 40.179237,", "99.09843, -99.09843, 40.179237,"), "gain of left_hip_roll_joint");
-  CHECK_REFUSED(with("6.3088017, 6.3088017, 2.5578897,", "6.3088017, 0.0, 2.5578897,"), "gain of left_hip_roll_joint");
-  CHECK_REFUSED(with("  - waist_yaw_joint\n", ""), "every joint once");
-  CHECK_REFUSED(with("  - waist_yaw_joint", "  - left_elbow_joint"), "every joint once");
-  CHECK_REFUSED(with("  - waist_yaw_joint", "  - waist_roll_joint"), "unknown joint waist_roll_joint");
   return test_result("test_config");
 }

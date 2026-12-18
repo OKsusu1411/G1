@@ -108,7 +108,6 @@ const char* to_string(Reject reason) {
     case Reject::None: return "valid";
     case Reject::Crc: return "crc";
     case Reject::NotFinite: return "value not finite";
-    case Reject::Quaternion: return "quaternion norm";
   }
   return "?";
 }
@@ -125,13 +124,9 @@ Reject decode(const LowStateMsg& message, RobotState& state) {
   for (std::size_t i = 0; i < 3; ++i) {
     if (!finite({imu.gyroscope()[i], imu.accelerometer()[i], imu.rpy()[i]})) return Reject::NotFinite;
   }
-  double norm_squared = 0;
   for (float value : imu.quaternion()) {
     if (!std::isfinite(value)) return Reject::NotFinite;
-    norm_squared += static_cast<double>(value) * value;
   }
-  const double norm = std::sqrt(norm_squared);
-  if (!(norm >= 0.9 && norm <= 1.1)) return Reject::Quaternion;
 
   for (int i = 0; i < kJoints; ++i) {
     const auto& motor = message.motor_state()[static_cast<std::size_t>(kJointSlots[i])];

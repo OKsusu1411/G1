@@ -95,12 +95,13 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
 
   const auto gravity = g1::projected_gravity(robot.state.quaternion);
   line("info", "pelvis IMU", "tilt %.3f rad, gravity in the pelvis frame (%.2f, %.2f, %.2f), gyro (%.2f, %.2f, %.2f) rad/s",
-       g1::tilt(robot.state.quaternion), gravity[0], gravity[1], gravity[2], robot.state.gyro[0], robot.state.gyro[1],
-       robot.state.gyro[2]);
+       std::acos(std::clamp(-gravity[2], -1.0, 1.0)), gravity[0], gravity[1], gravity[2], robot.state.gyro[0],
+       robot.state.gyro[1], robot.state.gyro[2]);
   if (torso_received == 0) {
     line("info", "torso IMU", "no message (not used for control)");
   } else {
-    line("info", "torso IMU", "tilt %.3f rad", g1::tilt(torso.quaternion()));
+    const auto torso_gravity = g1::projected_gravity(torso.quaternion());
+    line("info", "torso IMU", "tilt %.3f rad", std::acos(std::clamp(-torso_gravity[2], -1.0, 1.0)));
   }
   // The raw packet, too: whether it shows that the gamepad is switched off has to be found out on the robot.
   const g1::Gamepad& pad = robot.gamepad;

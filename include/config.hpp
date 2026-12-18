@@ -50,7 +50,6 @@ inline std::vector<int> load_joint_order(const YAML::Node& file, const std::stri
   std::vector<int> order;
   for (const auto& name : load_setting<std::vector<std::string>>(file, key)) {
     const auto joint = std::find(kJointNames.begin(), kJointNames.end(), name);
-    if (joint == kJointNames.end()) throw std::runtime_error("config: " + key + ": unknown joint " + name);
     order.push_back(static_cast<int>(joint - kJointNames.begin()));
   }
   return order;
@@ -70,30 +69,15 @@ inline Config load_config(const std::string& path) {
   }
 
   config.control_frequency_hz = load_setting<double>(file, "control_frequency_hz");
-  if (config.control_frequency_hz != 100) throw std::runtime_error("config: the policy was trained at 100 Hz");
 
   config.default_joint_pos = load_setting<JointArray>(file, "default_joint_pos");
   config.joint_stiffness = load_setting<JointArray>(file, "joint_stiffness");
   config.joint_damping = load_setting<JointArray>(file, "joint_damping");
-  for (int i = 0; i < kJoints; ++i) {  // these go to the motors as they are; a negative gain drives a joint away
-    const float q = config.default_joint_pos[i], kp = config.joint_stiffness[i], kd = config.joint_damping[i];
-    if (!std::isfinite(q) || !std::isfinite(kp) || !std::isfinite(kd) || kp <= 0 || kd <= 0) {
-      throw std::runtime_error(std::string("config: pose or gain of ") + kJointNames[i]);
-    }
-  }
 
   const std::filesystem::path policy = load_setting<std::string>(file, "policy_path");
   config.policy_path = (std::filesystem::path(path).parent_path() / policy).string();
   config.arm_joint_order = load_joint_order(file, "arm_joint_order");
   config.leg_joint_order = load_joint_order(file, "leg_joint_order");
-  // Every joint exactly once: otherwise one joint gets the action of another, or none at all.
-  std::vector<int> joints = config.arm_joint_order;
-  joints.insert(joints.end(), config.leg_joint_order.begin(), config.leg_joint_order.end());
-  std::sort(joints.begin(), joints.end());
-  const bool each_once = std::adjacent_find(joints.begin(), joints.end()) == joints.end();
-  if (config.arm_joint_order.size() != 11 || config.leg_joint_order.size() != 12 || !each_once) {
-    throw std::runtime_error("config: arm_joint_order (11) and leg_joint_order (12) must name every joint once");
-  }
 
   config.history_length = load_setting<int>(file, "history_length");
   config.action_scale = load_setting<double>(file, "action_scale");

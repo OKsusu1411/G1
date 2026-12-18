@@ -4,7 +4,6 @@
 #ifndef G1_TYPES_HPP
 #define G1_TYPES_HPP
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -41,10 +40,7 @@ inline constexpr std::array<const char*, kJoints> kJointNames = {
 using JointArray = std::array<float, kJoints>;
 
 // Monotonic time in nanoseconds (std::chrono::steady_clock).
-inline std::int64_t now_ns() {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-      .count();
-}
+inline std::int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // The part of one LowState message that the controller uses.
 struct RobotState {
@@ -72,11 +68,6 @@ inline std::array<double, 3> projected_gravity(const std::array<float, 4>& quate
   y /= norm;
   z /= norm;
   return {-2 * (x * z - w * y), -2 * (y * z + w * x), -(1 - 2 * (x * x + y * y))};
-}
-
-// Angle between the pelvis z axis and the vertical [rad], 0 .. pi.
-inline double tilt(const std::array<float, 4>& quaternion) {
-  return std::acos(std::clamp(-projected_gravity(quaternion)[2], -1.0, 1.0));
 }
 
 }  // namespace g1

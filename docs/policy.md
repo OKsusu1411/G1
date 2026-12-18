@@ -21,7 +21,7 @@ policy_path: ../checkpoint/<your/onnx/filename>
 
 | 항목 | 의미 |
 | --- | --- |
-| `control_frequency_hz` | Policy 및 Control 주기(100 Hz 고정) |
+| `control_frequency_hz` | Policy 및 Control 주기(학습 주기 100 Hz) |
 | `default_joint_pos` | 기본 관절 자세 [rad] |
 | `joint_stiffness`, `joint_damping` | Motor-side PD gain |
 | `history_length` | 현재 Observation을 제외한 과거 Frame 수 |
@@ -31,6 +31,8 @@ policy_path: ../checkpoint/<your/onnx/filename>
 | `arm_joint_order`, `leg_joint_order` | 학습 Policy의 관절 순서 |
 
 기본 자세 및 PD gain의 배열 순서는 `include/types.hpp`의 `kJointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
+
+> 프로그램은 설정 값을 검사하지 않는다. 관절 이름 오타·누락·중복, 0 이하이거나 유한하지 않은 게인, 100 Hz가 아닌 주기도 그대로 사용한다. 관절 이름이 틀리면 프로그램이 잘못된 메모리를 쓸 수 있다. 설정을 바꾼 뒤에는 값을 직접 확인하고 MuJoCo로 검증한다.
 
 ## 3. Plain Observation 및 Action
 

@@ -9,7 +9,6 @@ namespace g1 {
 // Reviewed safety values: a change needs its own evidence and review. See also kForeignQuietNs (fsm.hpp),
 // kStateTimeoutNs (io.hpp), kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (command_publisher.cpp).
 constexpr std::int64_t kMs = 1'000'000;                     // [ns]
-constexpr double kMaxTiltRad = 1;                           // FixStand and RL: more tilt than this is a fault
 constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose
 constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
 
@@ -18,7 +17,7 @@ const char* to_string(Mode mode) {
     case Mode::Passive: return "Passive";
     case Mode::FixStand: return "FixStand";
     case Mode::RL: return "RL";
-    case Mode::Silent: return "SILENT";
+    case Mode::Terminated: return "Terminated";
   }
   return "?";
 }
@@ -48,10 +47,6 @@ void Fsm::start(const FsmInput& input) {
 
   // The first mode is FixStand, with the same entry condition as from Passive. Its pose and time are taken in the first
   // cycle (update()), so that a delay before that cycle does not shorten the ramp. RL needs the operator's R1 + X.
-  if (tilted_too_far(input.robot.state)) {
-    events_.push_back("start checks passed, Passive: damping is being sent (FixStand refused: bad orientation)");
-    return;
-  }
   mode_start_ns_ = 0;  // = the first FixStand has not begun yet
   mode_ = Mode::FixStand;
   events_.push_back("start checks passed, FixStand: moving to the default pose");
@@ -65,7 +60,7 @@ void Fsm::update(const FsmInput& input) {
     mode_start_ns_ = input.now_ns;
   }
 
-  const Fault fault = first_fault(input);
+  const Fault fault = check_fault(input);
   if (fault.reaction == Reaction::None) {
     operator_requests(input);  // only a healthy cycle may activate something
   } else {
@@ -73,25 +68,17 @@ void Fsm::update(const FsmInput& input) {
   }
 }
 
-void Fsm::policy_fault(const std::string& reason) { go(Mode::Passive, "policy fault: " + reason); }
-
-bool Fsm::may_publish(const FsmInput& newest) {
-  if (!authority_problem(newest).empty()) return false;  // not even damping
-  if (mode_ == Mode::Passive) return true;               // damping is right whatever the robot or the operator does
-
-  if (newest.requests.exit) return false;
-  return newest.now_ns - newest.robot.received_ns <= kStateTimeoutNs;
-}
-
 // ------------------------------------------------------------------------------------------------------------ faults
 
+void Fsm::check_policy_fault(const std::string& reason) { go(Mode::Passive, "policy fault: " + reason); }
+
 // The order is the priority. It follows from what is still allowed: without authority not even damping may be sent,
-// and an exit must not be held up by anything else. All later faults lead to damping, so their order only decides
-// which reason is reported.
-Fsm::Fault Fsm::first_fault(const FsmInput& input) const {
+// and an exit must not be held up by anything else.
+
+Fsm::Fault Fsm::check_fault(const FsmInput& input) const {
   // 1. This program is no longer the only one that commands the motors.
   const std::string rival = authority_problem(input);
-  if (!rival.empty()) return {Reaction::Silence, rival};
+  if (!rival.empty()) return {Reaction::Authority, rival};
 
   // 2. Exit. Once begun, the damping goes on whatever the robot state is.
   if (input.requests.exit || exiting_) return {Reaction::Exit, "exit"};
@@ -99,11 +86,6 @@ Fsm::Fault Fsm::first_fault(const FsmInput& input) const {
   // 3. The robot state cannot be trusted.
   const std::string problem = state_problem(input);
   if (!problem.empty()) return {Reaction::Damp, "LowState: " + problem};
-
-  // 4. The robot is falling. Passive stays possible in any orientation.
-  const bool active = mode_ == Mode::FixStand || mode_ == Mode::RL;
-  if (active && tilted_too_far(input.robot.state)) return {Reaction::Damp, "bad orientation"};
-
   return {};
 }
 
@@ -114,8 +96,8 @@ void Fsm::react(const Fault& fault, std::int64_t now_ns) {
     case Reaction::Damp:
       go(Mode::Passive, fault.reason);  // no effect, and no event, if it is Passive already
       break;
-    case Reaction::Silence:  // two programs that command the same motors are worse than none
-      go(Mode::Silent, "authority lost; publishing stopped (" + fault.reason + ")");
+    case Reaction::Authority:  // two programs that command the same motors are worse than none
+      go(Mode::Terminated, "authority lost; publishing stopped (" + fault.reason + ")");
       lost_authority_ = true;
       break;
     case Reaction::Exit:
@@ -126,7 +108,7 @@ void Fsm::react(const Fault& fault, std::int64_t now_ns) {
         go(Mode::Passive, "exit");
       } else if (now_ns - exit_start_ns_ >= kExitDampingNs) {
         events_.push_back("exit sequence complete; publishing stopped");
-        mode_ = Mode::Silent;
+        mode_ = Mode::Terminated;
       }
       break;
   }
@@ -156,12 +138,6 @@ bool Fsm::motion_service_released(const FsmInput& input) const {
   return input.authority.released() && input.now_ns - input.authority.checked_ns <= kAuthorityMaxAgeNs;
 }
 
-// Simulation has no limit: a policy for falling or getting up must be able to work there in any orientation. The robot
-// keeps it until other protection (the robot's emergency stop, support) has been verified.
-bool Fsm::tilted_too_far(const RobotState& state) const {
-  return config_.hardware && tilt(state.quaternion) > kMaxTiltRad;
-}
-
 // ------------------------------------------------------------------------------------------------ operator's requests
 
 void Fsm::operator_requests(const FsmInput& input) {
@@ -169,7 +145,6 @@ void Fsm::operator_requests(const FsmInput& input) {
   switch (mode_) {
     case Mode::Passive:
       if (requests.fixstand) {
-        if (tilted_too_far(input.robot.state)) return refuse("FixStand: bad orientation");
         fixstand_start_q_ = input.robot.state.q;  // start where the joints are, so that the command does not jump
         mode_start_ns_ = input.now_ns;
         go(Mode::FixStand, "user");
@@ -185,7 +160,7 @@ void Fsm::operator_requests(const FsmInput& input) {
       break;
 
     case Mode::RL:
-    case Mode::Silent:
+    case Mode::Terminated:
       break;
   }
 }

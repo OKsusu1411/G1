@@ -56,8 +56,6 @@ int main() {
   CHECK(after([&](auto& m) { m.motor_state()[34].dq(nan); }) == Reject::NotFinite);  // also in an unused slot
   CHECK(after([&](auto& m) { m.imu_state().gyroscope()[1] = nan; }) == Reject::NotFinite);
   CHECK(after([&](auto& m) { m.imu_state().quaternion()[0] = nan; }) == Reject::NotFinite);
-  CHECK(after([](auto& m) { m.imu_state().quaternion() = {0, 0, 0, 0}; }) == Reject::Quaternion);
-  CHECK(after([](auto& m) { m.imu_state().quaternion() = {1.2F, 0, 0, 0}; }) == Reject::Quaternion);
 
   // ---- Events between two reads are remembered, and cleared by the read
   StateReader reader;

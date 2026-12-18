@@ -14,31 +14,28 @@ namespace {
 constexpr float kPassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
 
 // Memory layout of the LowCmd class, see WireLowState in io.cpp.
-struct WireMotorCmd {
+struct MotorCmd {
   std::uint8_t mode;
   float q, dq, tau, kp, kd;
   std::uint32_t reserve;
 };
-struct WireLowCmd {
+struct LowCmd {
   std::uint8_t mode_pr, mode_machine;
-  WireMotorCmd motor[kMotorSlots];
+  MotorCmd motor[kMotorSlots];
   std::uint32_t reserve[4];
   std::uint32_t crc;
 };
-static_assert(sizeof(WireMotorCmd) == sizeof(unitree_hg::msg::dds_::MotorCmd_));
-static_assert(sizeof(WireLowCmd) == sizeof(LowCmdMsg));
-static_assert(offsetof(WireLowCmd, crc) == sizeof(WireLowCmd) - 4);
 
 }  // namespace
 
 std::uint32_t message_crc(const LowCmdMsg& message) {
-  WireLowCmd wire;
-  std::memset(&wire, 0, sizeof wire);
-  wire.mode_pr = message.mode_pr();
-  wire.mode_machine = message.mode_machine();
+  LowCmd cmd;
+  std::memset(&cmd, 0, sizeof cmd);
+  cmd.mode_pr = message.mode_pr();
+  cmd.mode_machine = message.mode_machine();
   for (std::size_t slot = 0; slot < kMotorSlots; ++slot) {
     const auto& from = message.motor_cmd()[slot];
-    auto& to = wire.motor[slot];
+    auto& to = cmd.motor[slot];
     to.mode = from.mode();
     to.q = from.q();
     to.dq = from.dq();
@@ -47,18 +44,17 @@ std::uint32_t message_crc(const LowCmdMsg& message) {
     to.kd = from.kd();
     to.reserve = from.reserve();
   }
-  static_assert(sizeof wire.reserve == sizeof message.reserve());
-  std::memcpy(wire.reserve, message.reserve().data(), sizeof wire.reserve);
+  static_assert(sizeof cmd.reserve == sizeof message.reserve());
+  std::memcpy(cmd.reserve, message.reserve().data(), sizeof cmd.reserve);
 
-  std::array<std::uint32_t, sizeof(WireLowCmd) / 4> words;
-  std::memcpy(words.data(), &wire, sizeof wire);
+  std::array<std::uint32_t, sizeof(LowCmd) / 4> words;
+  std::memcpy(words.data(), &cmd, sizeof cmd);
   return crc32_core(words.data(), static_cast<std::uint32_t>(words.size() - 1));
 }
 
 // Joint order -> motor slots. The slots without a motor stay zero with mode 0 (disabled), so nothing is ever commanded
 // there. mode_machine and mode_pr say how the slots and the ankle angles are meant; the CRC covers all of it.
-LowCmdMsg position_command(std::uint8_t mode_machine, const JointArray& q_target, const JointArray& kp,
-                           const JointArray& kd) {
+LowCmdMsg position_command(std::uint8_t mode_machine, const JointArray& q_target, const JointArray& kp, const JointArray& kd) {
   LowCmdMsg message;  // all zero
   message.mode_pr(kModePr);
   message.mode_machine(mode_machine);

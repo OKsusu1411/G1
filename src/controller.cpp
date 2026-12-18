@@ -87,7 +87,7 @@ void Controller::run() {
     run_cycle();
     ++cycles_;
 
-    // 6. Wait until the next cycle.
+    // 5. Wait until the next cycle.
     const auto now = Clock::now();
     if (now > deadline) {
       ++deadline_misses_;
@@ -124,12 +124,8 @@ void Controller::run_cycle() {
                                   : position_command(input.robot.mode_machine, q_target, config_.joint_stiffness,
                                                      config_.joint_damping);
 
-    // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next
-    //    cycle finds every event and reacts to it.
-    const bool allowed = fsm_.may_publish(set_fsm(reader_.peek()));
-
-    // 5. Publish. After a failed write the next cycle sends a new command.
-    if (allowed && !publisher_.publish(message)) ++write_errors_;
+    // 4. Publish. After a failed write the next cycle sends a new command.
+    if (!publisher_.publish(message)) ++write_errors_;
   }
   print_messages();
 }
@@ -152,7 +148,7 @@ JointArray Controller::run_policy(const StateSnapshot& robot) {
   try {
     return policy_.step(robot.state, velocity_command(robot.gamepad, config_.vx_range, config_.wz_range));
   } catch (const std::exception& error) {
-    fsm_.policy_fault(error.what());
+    fsm_.check_policy_fault(error.what());
     return {};
   }
 }

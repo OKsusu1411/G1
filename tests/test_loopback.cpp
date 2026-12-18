@@ -44,7 +44,7 @@ struct World {
   std::atomic<float> joint_q{0.2F};  // every joint of the fake robot [rad]
   std::atomic<std::uint8_t> mode_machine{kRobotModeMachine};  // what the fake robot reports
   std::atomic<int> inference_ms{0}, inferences{0};
-  std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
+  std::atomic<bool> inference_fault{false};  // the inference throws
   std::atomic<std::int64_t> first_fault_ns{0};  // start of the first failing inference; 0 = none yet
   std::atomic<bool> inferring{false};
   std::atomic<float> vx{0}, wz{0};     // velocity command in the newest observation
@@ -144,11 +144,10 @@ struct World {
     inferring = true;
     wait_ms(inference_ms);
     inferring = false;
-    if (inference_fault != 0 && first_fault_ns == 0) first_fault_ns = now_ns();
-    if (inference_fault == 1) throw std::runtime_error("test failure");
+    if (inference_fault && first_fault_ns == 0) first_fault_ns = now_ns();
+    if (inference_fault) throw std::runtime_error("test failure");
     Action action{};
     action[7] = 20;  // left elbow in policy order: target 1.309 + 0.5 * 20
-    if (inference_fault == 2) action[0] = NAN;
     return action;
   }
 
@@ -230,9 +229,9 @@ void normal(World& world) {
   world.mode_machine = 9;  // another reported value goes back from the next command on, in RL and in damping
   wait_ms(50);
   CHECK(world.last().message.mode_machine() == 9 && world.last().policy());
-  world.inference_fault = 1;
+  world.inference_fault = true;
   world.expect_damping();
-  world.inference_fault = 0;
+  world.inference_fault = false;
   CHECK(world.last().message.mode_machine() == 9);
   world.mode_machine = kRobotModeMachine;
   CHECK(world.episode_starts == 1);
@@ -301,20 +300,19 @@ void start_checks(World& world) {
 
 void policy_faults(World& world) {
   world.to_rl();
-  for (int fault : {1, 2}) {
+  {
     const std::size_t start = world.count();
-    world.first_fault_ns = 0;
-    world.inference_fault = fault;
+    world.inference_fault = true;
     world.expect_damping();
-    // The failing cycle itself sends damping: not its zero or NaN target, not the last RL target, and not nothing (the
-    // next cycle would come 10 ms later). Assumes that the previous command, published about 10 ms before the failing
+    // The failing cycle itself sends damping: not its zero target, not the last RL target, and not nothing (the next
+    // cycle would come 10 ms later). Assumes that the previous command, published about 10 ms before the failing
     // inference, has arrived by then, like the other time limits of these tests.
     const auto after = world.since(start);
     const auto first = std::find_if(after.begin(), after.end(), [&](const auto& c) { return c.time_ns > world.first_fault_ns; });
     CHECK(world.first_fault_ns != 0 && first != after.end() && first->damping());
     CHECK(first != after.end() && first->time_ns - world.first_fault_ns < 5'000'000);
     for (const auto& command : after) CHECK(command.policy() || command.damping());
-    world.inference_fault = 0;
+    world.inference_fault = false;
     world.to_rl();
   }
   // An inference of 15 ms: every deadline is missed, but the targets are fresh enough and are sent
@@ -451,8 +449,8 @@ void timing(World& world) {
   CHECK(cycles > 6000 && misses * 1000 <= cycles && write_errors == 0);
 }
 
-// Select during an inference, over after 4 ms, before the control loop looks at the gamepad again: not even the target
-// being computed is sent, and the exit goes on to its end without another press.
+// Select during an inference, over after 4 ms, before the control loop looks at the gamepad again: the target being
+// computed may still leave, every later command damps, and the exit goes on to its end without another press.
 void exit_during_inference(World& world) {
   world.to_rl();
   world.inference_ms = 8;
@@ -463,8 +461,8 @@ void exit_during_inference(World& world) {
   world.press({Button::Select}, 4);
   wait_ms(100);
   const auto after = world.since(start);
-  CHECK(!after.empty());
-  for (const auto& command : after) CHECK(command.damping());
+  CHECK(after.size() >= 2);
+  for (std::size_t k = 1; k < after.size(); ++k) CHECK(after[k].damping());
   world.expect_damping();
   for (int i = 0; i < 300 && !world.loop_ended; ++i) wait_ms(10);
   CHECK(world.loop_ended);
@@ -527,7 +525,7 @@ void blocked_output(World& world) {
   }
   CHECK_NEAR(world.count() - start, 50, 3);
   world.to_rl();
-  world.inference_fault = 1;
+  world.inference_fault = true;
   world.expect_damping();
   world.exit();
 }

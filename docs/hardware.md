@@ -102,7 +102,7 @@ g1_ctrl: start checks passed, FixStand: moving to the default pose
 3. 해제 후 재검사(2초). 공식 서비스 해제 확인 및 외부 LowCmd가 최소 0.5초 동안 없는지 확인.
 4. 자동 FixStand 진입 후 3초간 현재 관절각에서 Default Pose로 보간하여 Tracking.
 
-몸통 기울기가 1 rad를 초과하여 FixStand가 거부되면 Passive로 시작할 수 있다. 오류 또는 비정상적인 움직임이 발생하면 안전 상태를 확보하고 원인을 해결한다.
+오류 또는 비정상적인 움직임이 발생하면 안전 상태를 확보하고 원인을 해결한다.
 
 ### A5. Joystick 및 모드 검증 (RL 제외)
 
@@ -118,7 +118,7 @@ Gamepad 바인딩:
 
 FixStand 완료 후 자세 유지를 확인한다. 비상 정지 후에는 제어기가 계속 실행되므로 Select로 종료하고, 로봇을 재부팅해야 다시 실행할 수 있다. 비상 정지 상태에서 제어권이 반환되는지는 확인되지 않았으므로 반환 로그와 실제 상태를 확인한다.
 
-Passive는 Kp=0의 감쇠 명령을 계속 송신하며 Silent는 송신 중단이다. 
+Passive는 Kp=0의 감쇠 명령을 계속 송신하며 Terminated는 송신 중단이다. 기울기 보호는 없으므로 넘어져도 제어기는 계속 명령한다.
 
 ### A6. Select 정상 종료 및 제어권 반환
 
@@ -201,9 +201,9 @@ A6에 따라 Select로 종료하고 송신 중단, 제어권 반환 및 공식 D
 
 | 로그 또는 상황 | 의미 / 대처 |
 | --- | --- |
-| `-> Passive: bad orientation` / `LowState: ...` / `policy fault: ...` | 감쇠 전환. 원인을 확인하고 재가동 승인 전 재진입하지 않음 |
-| `refused: RL: only from FixStand` / `refused: FixStand: bad orientation` | 모드 전환 거부 |
-| `-> Silent: authority lost; publishing stopped` | 제어권 상실, 즉시 송신 중단 및 반환하지 않음 |
+| `-> Passive: LowState: ...` / `policy fault: ...` | 감쇠 전환. 원인을 확인하고 재가동 승인 전 재진입하지 않음 |
+| `refused: RL: only from FixStand` | 모드 전환 거부 |
+| `-> Terminated: authority lost; publishing stopped` | 제어권 상실, 즉시 송신 중단 및 반환하지 않음 |
 | `control not returned: no motion mode was active at the start` | 시작 전에 해제 상태였음. 복구할 기존 서비스 없음 |
 | `CONTROL NOT RETURNED` | 서비스 응답/복구/Damping 확인/외부 발행자 등의 오류. 물리적 지지를 유지하며 공식 절차로 복구 |
 | 조종기나 터미널이 응답하지 않음, 예상 밖 움직임 | 즉시 독립 물리 정지 수단 사용 |

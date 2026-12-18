@@ -35,11 +35,11 @@ inline constexpr std::int64_t kStateTimeoutNs = 20'000'000;
 // value; they count as zero, as on the robot.
 std::uint32_t message_crc(const LowStateMsg& message);
 
-enum class Reject { None, Crc, NotFinite, Quaternion };
+enum class Reject { None, Crc, NotFinite };
 const char* to_string(Reject reason);
 
 // Checks a message completely and converts it. `state` is written only if the result is Reject::None.
-// Order: CRC, every float of all 35 slots finite, quaternion norm 0.9 .. 1.1. mode_machine and mode_pr are not checked.
+// Order: CRC, every float of all 35 slots finite. mode_machine and mode_pr are not checked.
 Reject decode(const LowStateMsg& message, RobotState& state);
 
 // What the control loop gets from one read.
