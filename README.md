@@ -19,7 +19,7 @@ flowchart LR
   Check["시작 검사<br/>2초, 전송 없음"] -->|"통과"| Passive["Passive<br/>감쇠만"]
   Check -->|"실패"| Refused["종료"]
   Passive -->|"L2 + ↑"| FixStand["FixStand<br/>기본 자세로 이동"]
-  FixStand -->|"R1 + X (3초 뒤)"| RL["RL<br/>정책 실행"]
+  FixStand -->|"R1 + X"| RL["RL<br/>정책 실행"]
   FixStand -->|"정지, 이상"| Passive
   RL -->|"정지, 이상"| Passive
 ```
@@ -27,7 +27,7 @@ flowchart LR
 | 상태 | 로봇의 동작 | 주의 |
 |---|---|---|
 | Passive | 관절 감쇠만 작용 | **서 있지 못하고 주저앉음** |
-| FixStand | 3초 동안 기본 자세로 이동 | **균형 제어가 없음.** 로봇을 매달거나 받쳐야 함 |
+| FixStand | 3초 동안 기본 자세로 이동 | **균형 제어가 없음.** 로봇을 매달거나 받쳐야 함. 3초가 지나기 전에도 RL을 켤 수 있음 |
 | RL | 정책이 100 Hz로 관절 목표를 계산 | 속도 명령 0이 정지 자세를 보장하지는 않음 |
 
 RL에서는 목표 각도 `q = q_default + 0.5 × action`과 학습에 쓴 게인을 보내고, 토크는 모터 안의 PD 제어기가 계산합니다.
@@ -37,7 +37,7 @@ RL에서는 목표 각도 `q = q_default + 0.5 × action`과 학습에 쓴 게�
 | 조종기 | 기능 | 시뮬레이터 키 |
 |---|---|---|
 | L2 + ↑ | FixStand | `f` |
-| R1 + X | RL (FixStand 3초 뒤부터) | `r` |
+| R1 + X | RL (FixStand에서만) | `r` |
 | **L2 + B** | **정지 → Passive** | `스페이스` |
 | Select | 2초 감쇠 후 종료 | `q` |
 | 왼쪽 스틱 앞으로 | 전진 0 ~ 1.5 m/s (후진 없음) | `w` / `s` |
@@ -68,7 +68,7 @@ ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 
 **5. 걷기.** 조작 키는 모두 터미널 1에서 누릅니다.
 
-1. 터미널 2에 `start checks passed, Passive`가 나오면 `f`로 기본 자세를 잡고 3초 이상 기다립니다.
+1. 터미널 2에 `start checks passed, Passive`가 나오면 `f`로 기본 자세를 잡습니다. 제어기는 기다리지 않으므로 3초 동안 기본 자세에 닿을 때까지 직접 기다립니다.
 2. `8`을 12번 눌러 로봇을 바닥에 내립니다.
 3. `r`로 정책을 켜고 `9`로 로봇을 매단 밴드를 풉니다.
 4. `w` `s` `a` `d`로 걷고, `c`로 두 스틱을 가운데로 돌립니다.
