@@ -54,7 +54,7 @@ void Controller::start() {
   robot.stop_pressed |= connecting.stop_pressed;
   robot.exit_pressed |= connecting.exit_pressed;
   previous_gamepad_ = robot.gamepad;  // a button pressed during the checks does not activate anything afterwards
-  fsm_.start(collect(robot));
+  fsm_.start(set_fsm(robot));
 }
 
 void Controller::run() {
@@ -81,7 +81,7 @@ void Controller::run() {
 // One cycle. The command is computed from the state read in this very cycle: no buffer between policy and robot.
 void Controller::run_cycle() {
   // 1. Read robot state and gamepad; both come with LowState.
-  const FsmInput input = collect(reader_.read());
+  const FsmInput input = set_fsm(reader_.read());
   previous_gamepad_ = input.robot.gamepad;
 
   // 2. Safety checks, then the operator's requests.
@@ -105,7 +105,7 @@ void Controller::run_cycle() {
 
     // 4. The inference has taken time: may this command still be sent? This look removes nothing, so that the next
     //    cycle finds every event and reacts to it.
-    const bool allowed = fsm_.may_publish(collect(reader_.peek()));
+    const bool allowed = fsm_.may_publish(set_fsm(reader_.peek()));
 
     // 5. Publish. After a failed write the next cycle sends a new command.
     if (allowed && !publisher_.publish(message)) ++write_errors_;
@@ -113,7 +113,7 @@ void Controller::run_cycle() {
   print_messages();
 }
 
-FsmInput Controller::collect(const StateSnapshot& robot) const {
+FsmInput Controller::set_fsm(const StateSnapshot& robot) const {
   FsmInput input;
   input.robot = robot;
   input.requests.fixstand = fixstand_requested(robot.gamepad, previous_gamepad_);

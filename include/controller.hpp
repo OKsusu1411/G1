@@ -42,7 +42,7 @@ class Controller {
  private:
   void run_cycle();
   // Adds the other inputs and the time to what was read from the robot.
-  FsmInput collect(const StateSnapshot& robot) const;
+  FsmInput set_fsm(const StateSnapshot& robot) const;
   JointArray run_policy(const StateSnapshot& robot);
   void print_messages();
 

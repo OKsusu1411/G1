@@ -38,9 +38,7 @@ void Fsm::start(const FsmInput& input) {
   if (!problem.empty()) refuse_start("LowState: " + problem);
   if (input.requests.stop) refuse_start("stop is pressed");
   if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
-  if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) {
-    refuse_start("another LowCmd publisher");
-  }
+  if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) refuse_start("another LowCmd publisher");
   foreign_at_start_ns_ = input.last_foreign_ns;
   not_released_at_start_ns_ = input.authority.last_not_released_ns;
   events_.push_back("start checks passed, Passive: damping is being sent");
