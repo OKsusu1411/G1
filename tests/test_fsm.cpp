@@ -104,7 +104,8 @@ void held_back_in_rl(const Change& fault, Mode expected) {
   CHECK(bench.fsm.mode() == expected);
 }
 
-// The program cannot begin to send.
+// The program cannot begin to send. The checks before the release of the motion service (check_start without it)
+// refuse the same, except a motion service that is not released yet.
 void refused_start(const Change& change, const std::string& reason) {
   Bench bench(true);  // only for its healthy inputs
   Fsm fsm(with_mode(true));
@@ -114,6 +115,12 @@ void refused_start(const Change& change, const std::string& reason) {
   Fsm refused(with_mode(true));
   CHECK_REFUSED(refused.start(input), "start refused, nothing was sent: " + reason);
   CHECK(refused.take_events().empty());
+  if (reason == "motion service not confirmed released") {
+    refused.check_start(input, false);  // must not throw
+  } else {
+    CHECK_REFUSED(refused.check_start(input, false), "start refused, nothing was sent: " + reason);
+  }
+  CHECK(refused.take_events().empty() && refused.mode() == Mode::Passive);  // check_start changes nothing
 }
 
 }  // namespace

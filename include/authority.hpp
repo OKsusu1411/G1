@@ -1,6 +1,6 @@
 // Control of the motors versus the robot's own motion controller (its "motion service"). Hardware mode only.
 // DDS lets any number of programs command the motors, so we have to find out ourselves whether we are the only one.
-// - release_motion_service(): once at the start, after the operator's HARDWARE and before the start checks.
+// - release_motion_service(): once at the start, after the operator's HARDWARE and after all other start checks.
 // - MotionServiceMonitor: from then on the read-only CheckMode every 0.5 s, in a separate thread because the question
 //   blocks. A motion service that becomes active again is a loss of authority; it is never released a second time.
 // This program never selects a motion mode: giving control back to the robot's controller is done by the operator.
@@ -8,6 +8,7 @@
 #define G1_AUTHORITY_HPP
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -24,12 +25,14 @@ struct AuthorityStatus {
 };
 
 // Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most kReleaseAttempts
-// times (the Unitree examples repeat without limit). Returns what happened, for the log. Throws if the service does not
-// answer or is still active: then nothing has been sent. The robot goes limp when the service lets go of it.
-// Defined in authority_release.cpp, which belongs to the sending part of the program (g1_control), not to g1_base.
+// times (the Unitree examples repeat without limit). After each ReleaseMode, CheckMode every 0.5 s for kReleaseWaitS.
+// Only CheckMode decides, not the return code of ReleaseMode. Returns what happened, for the log. Throws, with nothing
+// sent, if the service does not answer, is still active, or `abort_requested` (asked before each ReleaseMode and while
+// waiting) becomes true. The robot goes limp when the service lets go of it.
+// Only Controller::start() calls it; g1_diagnostics contains it unused (tests/test_no_sending_code.sh checks the calls).
 inline constexpr int kReleaseAttempts = 3;
 inline constexpr double kReleaseWaitS = 5.0;  // after each ReleaseMode: time for the mode to become empty
-std::string release_motion_service();
+std::string release_motion_service(const std::function<bool()>& abort_requested);
 
 class MotionServiceMonitor {
  public:

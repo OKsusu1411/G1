@@ -28,7 +28,7 @@ const char* to_string(Mode mode) {
 
 // The times of the last foreign command and of the last answer "not released" are remembered: from now on any later one
 // is a loss of authority.
-void Fsm::start(const FsmInput& input) {
+void Fsm::check_start(const FsmInput& input, bool motion_service) const {
   const auto refuse_start = [](const std::string& reason) {
     throw std::runtime_error("start refused, nothing was sent: " + reason);
   };
@@ -36,8 +36,12 @@ void Fsm::start(const FsmInput& input) {
   const std::string problem = state_problem(input);
   if (!problem.empty()) refuse_start("LowState: " + problem);
   if (input.requests.stop) refuse_start("stop is pressed");
-  if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
+  if (motion_service && !motion_service_released(input)) refuse_start("motion service not confirmed released");
   if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) refuse_start("another LowCmd publisher");
+}
+
+void Fsm::start(const FsmInput& input) {
+  check_start(input, true);
   foreign_at_start_ns_ = input.last_foreign_ns;
   not_released_at_start_ns_ = input.authority.last_not_released_ns;
 

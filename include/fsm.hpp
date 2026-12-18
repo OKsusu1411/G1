@@ -46,6 +46,10 @@ class Fsm {
   // begins in the first update() from the pose read there, or Passive if the robot lies too far (hardware mode).
   void start(const FsmInput& input);
 
+  // The start checks alone: throws "start refused, nothing was sent: ..." if one fails. Hardware mode runs them once
+  // before the release of the motion service, without the motion service (`motion_service` false); start() runs all.
+  void check_start(const FsmInput& input, bool motion_service) const;
+
   // The safety check and the transitions, once per cycle: faults first, then the operator's requests.
   void update(const FsmInput& input);
 

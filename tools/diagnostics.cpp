@@ -124,9 +124,10 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
     line("info", "motion service", "not asked in simulation");
   } else if (!service.answered || g1::now_ns() - service.checked_ns > g1::kAuthorityMaxAgeNs) {
     line(verdict(false), "motion service", "no answer");
+  } else if (!service.active_mode.empty()) {  // expected before g1_ctrl: it releases the service after HARDWARE
+    line("info", "motion service", "active mode: %s (g1_ctrl releases it)", service.active_mode.c_str());
   } else {
-    line(verdict(service.active_mode.empty()), "motion service", "active mode: %s",
-         service.active_mode.empty() ? "none" : service.active_mode.c_str());
+    line(verdict(true), "motion service", "active mode: none");
   }
 }
 

@@ -51,7 +51,7 @@ struct StateSnapshot {
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
   // are over before it looks. A rejected message changes nothing here: it only makes the gap longer.
   std::int64_t longest_gap_ns = 0;  // longest time between two valid messages
-  bool stop_pressed = false;        // L2 + B was or is pressed on the gamepad
+  bool stop_pressed = false;        // the emergency stop button was or is pressed on the gamepad
   bool exit_pressed = false;        // the same for Select
 };
 

@@ -52,10 +52,11 @@ int run() {
   }
   std::signal(SIGPIPE, SIG_IGN);  // a closed terminal must not kill a controller that holds the robot
 
-  // 4. Hardware mode: release of the robot's motion service. Then the start checks. Both throw if this program must
-  //    not command the motors; then nothing has been sent.
-  std::printf("g1_ctrl: %s, start checks for 2 s, nothing is sent yet\n",
-              config.hardware ? "HARDWARE mode, release of the motion service" : "simulation mode");
+  // 4. Start checks; in hardware mode the release of the robot's motion service comes between two rounds of them. They
+  //    throw if this program must not command the motors; then nothing has been sent.
+  std::printf("g1_ctrl: %s, nothing is sent yet\n",
+              config.hardware ? "HARDWARE mode, start checks 2 s, release of the motion service, start checks 2 s"
+                              : "simulation mode, start checks for 2 s");
   std::fflush(stdout);
   controller.start();
 

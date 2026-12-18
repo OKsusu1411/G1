@@ -42,21 +42,34 @@ Controller::Controller(const Config& config, Policy::Inference inference)
 void Controller::start() {
   reader_.start();
   publisher_.start();
-  if (config_.hardware) {  // control is taken only now, when everything else is ready; it throws if that fails
-    const std::string line = "g1_ctrl: " + release_motion_service() + "\n";
-    [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());
-    motion_service_.start();
-  }
 
   // Long enough to hear the robot, the motion service and any other program that commands the motors. What LowState
   // looked like while the connection was being made does not count; the last 0.5 s must be free of faults. A stop or
   // exit counts during the whole time.
-  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-  const StateSnapshot connecting = reader_.read();
-  std::this_thread::sleep_for(std::chrono::milliseconds(500));
-  StateSnapshot robot = reader_.read();
-  robot.stop_pressed |= connecting.stop_pressed;
-  robot.exit_pressed |= connecting.exit_pressed;
+  const auto listen = [this] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    const StateSnapshot connecting = reader_.read();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    StateSnapshot robot = reader_.read();
+    robot.stop_pressed |= connecting.stop_pressed;
+    robot.exit_pressed |= connecting.exit_pressed;
+    return robot;
+  };
+  StateSnapshot robot = listen();
+
+  // Hardware mode: control is taken only when everything else is ready and all other start checks pass. A stop or exit
+  // ends the release. Then the motion service is watched, and all checks are made again after another listen.
+  if (config_.hardware) {
+    fsm_.check_start(set_fsm(robot), false);
+    const auto abort_requested = [this] {
+      const StateSnapshot now = reader_.peek();  // the button flags stay set until the next read()
+      return exit_requested_ || now.stop_pressed || now.exit_pressed;
+    };
+    const std::string line = "g1_ctrl: " + release_motion_service(abort_requested) + "\n";
+    [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());
+    motion_service_.start();
+    robot = listen();
+  }
   previous_gamepad_ = robot.gamepad;  // a button pressed during the checks does not activate anything afterwards
   fsm_.start(set_fsm(robot));
 }
