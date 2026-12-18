@@ -174,9 +174,9 @@ int main() {
     CHECK(bench.fsm.mode() == Mode::FixStand && bench.sent && bench.saw("start checks passed, FixStand"));
     for (int k = 0; k < 1000; ++k) bench.cycle();  // 10 s: never RL by itself
     CHECK(bench.fsm.mode() == Mode::FixStand && bench.sent);
-    bench.cycle([](auto& i) { i.requests.stop = true; i.requests.rl = true; });  // stop wins over RL
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("FixStand -> Passive: user stop"));
-    for (int k = 0; k < 100; ++k) bench.cycle();  // releasing the stop activates nothing
+    bench.cycle([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; i.requests.rl = true; });  // a fault wins over RL
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("FixStand -> Passive: LowState: no valid message for 20 ms"));
+    for (int k = 0; k < 100; ++k) bench.cycle();  // the end of the fault activates nothing
     CHECK(bench.fsm.mode() == Mode::Passive);
 
     bench.cycle([](auto& i) { i.requests.rl = true; });
@@ -196,10 +196,9 @@ int main() {
     bench.cycle();
     CHECK(bench.fsm.mode() == Mode::RL);
 
-    bench.cycle([](auto& i) { i.requests.stop = true; i.requests.rl = true; i.requests.fixstand = true; });
-    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("RL -> Passive: user stop"));
-    bench.cycle([](auto& i) { i.requests.exit = true; });
-    CHECK(bench.saw("exit requested: damping, then stop") && bench.fsm.mode() == Mode::Passive);
+    bench.cycle([](auto& i) { i.requests.exit = true; i.requests.rl = true; i.requests.fixstand = true; });
+    CHECK(bench.saw("exit requested: damping, then stop") && bench.saw("RL -> Passive: exit"));
+    CHECK(bench.fsm.mode() == Mode::Passive);
     for (int k = 0; k < 199; ++k) bench.cycle([](auto& i) { i.requests.fixstand = true; i.robot.received_ns = 1; });
     CHECK(bench.fsm.mode() == Mode::Passive && !bench.fsm.finished());  // nothing interrupts the damping
     CHECK(bench.sent);
@@ -218,32 +217,30 @@ int main() {
   fault_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive, "LowState: no valid message for 20 ms");
   fault_in_rl([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, Mode::Passive, "LowState: no valid message for 20 ms");
   fault_in_rl([](auto& i) { tip_over(i, 1.01); }, Mode::Passive, "bad orientation");
-  fault_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive, "user stop");
 
   fault_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent, "motion service");  // over already
 
-  // ---- The check before sending: authority, stop, age of the state
+  // ---- The check before sending: authority, exit, age of the state
   held_back_in_rl([](auto& i) { i.last_foreign_ns = 1; }, Mode::Silent);
   held_back_in_rl([](auto& i) { i.authority.active_mode = "ai"; }, Mode::Silent);
   held_back_in_rl([](auto& i) { i.authority.answered = false; }, Mode::Silent);
   held_back_in_rl([](auto& i) { i.authority.checked_ns = i.now_ns - 1001 * kMs; }, Mode::Silent);
   held_back_in_rl([](auto& i) { i.authority.last_not_released_ns = 1; }, Mode::Silent);
-  held_back_in_rl([](auto& i) { i.requests.stop = true; }, Mode::Passive);
   held_back_in_rl([](auto& i) { i.requests.exit = true; }, Mode::Passive);
   held_back_in_rl([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, Mode::Passive);
   {  // the same for FixStand; damping is held back only without authority
-    const Change stop = [](auto& i) { i.requests.stop = true; };
+    const Change exit = [](auto& i) { i.requests.exit = true; };
     const Change no_state = [](auto& i) { i.robot.received_ns = i.now_ns - 500 * kMs; };
     const Change foreign = [](auto& i) { i.last_foreign_ns = i.now_ns; };
     const Change not_released = [](auto& i) { i.authority.active_mode = "ai"; };
-    for (const Change& change : {stop, no_state, foreign, not_released}) {
+    for (const Change& change : {exit, no_state, foreign, not_released}) {
       Bench bench(true);
       bench.to_fixstand();
       CHECK(bench.sent);
       bench.cycle({}, change);
       CHECK(!bench.sent && bench.fsm.mode() == Mode::FixStand);
     }
-    for (const Change& change : {stop, no_state}) {
+    for (const Change& change : {exit, no_state}) {
       Bench bench(true);
       bench.cycle(change, change);
       CHECK(bench.sent && bench.fsm.mode() == Mode::Passive);
@@ -304,11 +301,11 @@ int main() {
     }
   }
 
-  // ---- Several faults at once: authority, exit, state, tilt, stop
+  // ---- Several faults at once: authority, exit, state, tilt
   {
     const Change everything = [](auto& i) {
       i.last_foreign_ns = i.now_ns;
-      i.requests.exit = i.requests.stop = true;
+      i.requests.exit = true;
       i.robot.longest_gap_ns = 21 * kMs;
       tip_over(i, 2);
     };
@@ -318,11 +315,10 @@ int main() {
         if (removed >= 1) i.last_foreign_ns = 0;
         if (removed >= 2) i.requests.exit = false;
         if (removed >= 3) i.robot.longest_gap_ns = 0;
-        if (removed >= 4) tip_over(i, 0);
       };
     };
-    const char* order[] = {"authority lost", "RL -> Passive: exit", "LowState: ", "bad orientation", "user stop"};
-    for (int removed = 0; removed < 5; ++removed) {
+    const char* order[] = {"authority lost", "RL -> Passive: exit", "LowState: ", "bad orientation"};
+    for (int removed = 0; removed < 4; ++removed) {
       Bench bench(true);
       bench.to_rl();
       bench.cycle(without(removed));
@@ -355,7 +351,6 @@ int main() {
   refused_start([](auto& i) { i.robot.received_ns = 0; }, "LowState: none received");
   refused_start([](auto& i) { i.robot.received_ns = i.now_ns - 21 * kMs; }, "LowState: no valid message for 20 ms");
   refused_start([](auto& i) { i.robot.longest_gap_ns = 21 * kMs; }, "LowState: no valid message for 20 ms");
-  refused_start([](auto& i) { i.requests.stop = true; }, "stop is pressed");
   refused_start([](auto& i) { i.requests.exit = true; }, "exit requested");
   refused_start([](auto& i) { i.authority = {}; }, "motion service not confirmed released");
   refused_start([](auto& i) { i.authority.active_mode = "ai"; }, "motion service not confirmed released");

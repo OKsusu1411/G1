@@ -51,8 +51,7 @@ struct StateSnapshot {
   // Events since the previous read. They are remembered here because a 100 Hz loop would otherwise miss those that
   // are over before it looks. A rejected message changes nothing here: it only makes the gap longer.
   std::int64_t longest_gap_ns = 0;  // longest time between two valid messages
-  bool stop_pressed = false;        // the emergency stop button was or is pressed on the gamepad
-  bool exit_pressed = false;        // the same for Select
+  bool exit_pressed = false;        // Select was or is pressed on the gamepad
 };
 
 // Receives LowState and keeps the newest valid sample. The robot sends more often than the control loop reads: the

@@ -14,7 +14,7 @@
 namespace g1 {
 
 inline constexpr const char* kGamepadHelp =
-    "gamepad: L2 + Up FixStand | R1 + X RL | emergency stop (L2 + F1 + B) Passive | Select exit\n"
+    "gamepad: L2 + Up FixStand | R1 + X RL | Select exit | L2 + F1 + B the robot's own emergency stop\n"
     "         left stick forward: vx | right stick left / right: wz";
 
 enum class Button { R1, L1, Start, Select, R2, L2, F1, F2, A, B, X, Y, Up, Right, Down, Left };  // = bit number
@@ -32,16 +32,15 @@ Gamepad decode_gamepad(const std::array<std::uint8_t, 40>& packet);
 // What the operator wants in one control cycle.
 struct Requests {
   bool fixstand = false, rl = false;  // activations
-  bool stop = false, exit = false;    // always win over activations
+  bool exit = false;                  // always wins over activations
 };
 
 // The button mapping of unitree_rl_lab (deploy/robots/g1_23dof) for FixStand and RL, Select = exit as in
-// unitree_rl_gym, and the emergency stop button of the remote.
-// Stop and exit count as long as they are held, so that nothing can be activated meanwhile.
-bool stop_pressed(const Gamepad& pad);  // L2 + F1 + B, the emergency stop button
+// unitree_rl_gym. The emergency stop (L2 + F1 + B) is the robot's own: this program does not read it.
+// Exit counts as long as it is held, so that nothing can be activated meanwhile.
 bool exit_pressed(const Gamepad& pad);  // Select
 // An activation counts once, when its second button goes down while the first one is held. `previous` is the gamepad
-// in the cycle before. A button that stays down does not activate again after a stop.
+// in the cycle before. A button that stays down does not activate again.
 bool fixstand_requested(const Gamepad& pad, const Gamepad& previous);  // L2 + Up
 bool rl_requested(const Gamepad& pad, const Gamepad& previous);        // R1 + X
 

@@ -51,17 +51,16 @@ int main() {
       for (int c = b; c < 16; ++c) {
         const Gamepad pad = holding({static_cast<Button>(a), static_cast<Button>(b), static_cast<Button>(c)});
         const auto has = [&](int button) { return a == button || b == button || c == button; };
-        CHECK(stop_pressed(pad) == (has(5) && has(6) && has(9)));        // L2 + F1 + B
         CHECK(exit_pressed(pad) == has(3));                             // Select
         CHECK(fixstand_requested(pad, released) == (has(5) && has(12)));  // L2 + Up
         CHECK(rl_requested(pad, released) == (has(0) && has(10)));        // R1 + X
       }
     }
   }
-  CHECK(!stop_pressed(holding({Button::L2, Button::B})));  // the old stop chord does nothing any more
-  const Gamepad debug_mode = holding({Button::L2, Button::R2});  // belongs to the robot's own software
-  CHECK(!stop_pressed(debug_mode) && !exit_pressed(debug_mode) && !fixstand_requested(debug_mode, released) &&
-        !rl_requested(debug_mode, released));
+  // These belong to the robot's own software: debug mode and the emergency stop
+  for (const Gamepad& own : {holding({Button::L2, Button::R2}), holding({Button::L2, Button::F1, Button::B})}) {
+    CHECK(!exit_pressed(own) && !fixstand_requested(own, released) && !rl_requested(own, released));
+  }
 
   // ---- Activations: only when the second button goes down while the first is held
   const Gamepad l2 = holding({Button::L2}), up = holding({Button::Up}), l2_up = holding({Button::L2, Button::Up});

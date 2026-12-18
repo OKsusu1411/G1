@@ -34,7 +34,6 @@ void Fsm::check_start(const FsmInput& input, bool after_release) const {
   if (input.requests.exit) refuse_start("exit requested");
   const std::string problem = state_problem(input);
   if (!problem.empty()) refuse_start("LowState: " + problem);
-  if (input.requests.stop) refuse_start("stop is pressed");
   if (!after_release) return;
   // Before the release a LowCmd may come from the motion service itself (seen on the robot: about 1 kHz while mode "ai"
   // is active, also in zero torque). Whoever sends it, it must have stopped once the service is released.
@@ -80,7 +79,7 @@ bool Fsm::may_publish(const FsmInput& newest) {
   if (!authority_problem(newest).empty()) return false;  // not even damping
   if (mode_ == Mode::Passive) return true;               // damping is right whatever the robot or the operator does
 
-  if (newest.requests.stop || newest.requests.exit) return false;
+  if (newest.requests.exit) return false;
   return newest.now_ns - newest.robot.received_ns <= kStateTimeoutNs;
 }
 
@@ -105,8 +104,6 @@ Fsm::Fault Fsm::first_fault(const FsmInput& input) const {
   const bool active = mode_ == Mode::FixStand || mode_ == Mode::RL;
   if (active && tilted_too_far(input.robot.state)) return {Reaction::Damp, "bad orientation"};
 
-  // 5. The operator's stop.
-  if (input.requests.stop) return {Reaction::Damp, "user stop"};
   return {};
 }
 
@@ -160,7 +157,7 @@ bool Fsm::motion_service_released(const FsmInput& input) const {
 }
 
 // Simulation has no limit: a policy for falling or getting up must be able to work there in any orientation. The robot
-// keeps it until other protection (emergency stop, support) has been verified.
+// keeps it until other protection (the robot's emergency stop, support) has been verified.
 bool Fsm::tilted_too_far(const RobotState& state) const {
   return config_.hardware && tilt(state.quaternion) > kMaxTiltRad;
 }

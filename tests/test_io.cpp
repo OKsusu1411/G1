@@ -95,30 +95,24 @@ int main() {
   reader.receive(with_gamepad(gamepad_packet({Button::X}, 0.5F, -0.25F)));
   snapshot = reader.read();
   CHECK(snapshot.gamepad.pressed(Button::X) && snapshot.gamepad.ly == 0.5F && snapshot.gamepad.rx == -0.25F);
-  CHECK(!snapshot.stop_pressed && !snapshot.exit_pressed);
-  LowStateMsg damaged = with_gamepad(gamepad_packet({Button::L2, Button::F1, Button::B}));
+  CHECK(!snapshot.exit_pressed);
+  const LowStateMsg exit = with_gamepad(gamepad_packet({Button::Select}));
+  LowStateMsg damaged = exit;
   damaged.wireless_remote()[20] ^= 1U;  // the packet is part of the CRC
   reader.receive(damaged);
-  CHECK(!reader.read().stop_pressed && reader.read().gamepad.ly == 0.5F);
+  CHECK(!reader.read().exit_pressed && reader.read().gamepad.ly == 0.5F);
 
-  const LowStateMsg stop = with_gamepad(gamepad_packet({Button::L2, Button::F1, Button::B}));
-  const LowStateMsg exit = with_gamepad(gamepad_packet({Button::Select}));
-  for (const auto& [pressed, flag] : {std::pair{&stop, &StateSnapshot::stop_pressed}, std::pair{&exit, &StateSnapshot::exit_pressed}}) {
-    reader.receive(*pressed);
-    reader.receive(good);
-    CHECK(reader.peek().*flag && reader.peek().*flag);  // a look does not take it away
-    CHECK(reader.read().*flag);                         // a short press
-    CHECK(!(reader.read().*flag));
-    reader.receive(*pressed);
-    CHECK(reader.read().*flag && reader.read().*flag);  // held
-    reader.receive(good);
-    CHECK(!(reader.read().*flag));  // released
-  }
-  reader.receive(stop);
-  CHECK(!reader.peek().exit_pressed);
-  reader.read();
   reader.receive(exit);
-  CHECK(!reader.read().stop_pressed);
+  reader.receive(good);
+  CHECK(reader.peek().exit_pressed && reader.peek().exit_pressed);  // a look does not take it away
+  CHECK(reader.read().exit_pressed);                                // a short press
+  CHECK(!reader.read().exit_pressed);
+  reader.receive(exit);
+  CHECK(reader.read().exit_pressed && reader.read().exit_pressed);  // held
+  reader.receive(good);
+  CHECK(!reader.read().exit_pressed);  // released
+  reader.receive(with_gamepad(gamepad_packet({Button::L2, Button::F1, Button::B})));  // the robot's own emergency stop
+  CHECK(!reader.read().exit_pressed);
 
   // ---- LowCmd: 23 joints in mode 1 with dq = tau = 0, the 12 other slots zero
   JointArray q{}, kp{}, kd{};

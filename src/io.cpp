@@ -160,17 +160,14 @@ void StateReader::receive(const LowStateMsg& message) {
   latest_.received_ns = now;
   latest_.gamepad = decode_gamepad(message.wireless_remote());
   latest_.mode_machine = message.mode_machine();
-  latest_.stop_pressed |= stop_pressed(latest_.gamepad);
   latest_.exit_pressed |= exit_pressed(latest_.gamepad);
 }
 
 StateSnapshot StateReader::read() {
   const std::lock_guard<std::mutex> lock(mutex_);
   StateSnapshot result = latest_;
-  result.stop_pressed |= stop_pressed(latest_.gamepad);  // pressed since the previous read, or still held
-  result.exit_pressed |= exit_pressed(latest_.gamepad);
+  result.exit_pressed |= exit_pressed(latest_.gamepad);  // pressed since the previous read, or still held
   latest_.longest_gap_ns = 0;
-  latest_.stop_pressed = false;
   latest_.exit_pressed = false;
   return result;
 }

@@ -1,5 +1,5 @@
 // The whole control loop against a fake robot, over real DDS on domain 1 / lo. One scenario per start:
-//   test_loopback normal|start_checks|policy_faults|state_faults|foreign_command|gamepad|stop_during_inference|blocked_terminal|blocked_pipe
+//   test_loopback normal|start_checks|policy_faults|state_faults|foreign_command|gamepad|exit_during_inference|blocked_terminal|blocked_pipe
 // The fake robot sends LowState with a gamepad packet at 500 Hz and records every LowCmd. The inference is a function of the test.
 //   test_loopback timing   (not in ctest, about 80 s): the same with the real policy (OnnxRunner), FixStand 10 s and
 //   RL 60 s; prints LowCmd intervals and inference times. Simulation only, like every scenario here.
@@ -223,11 +223,16 @@ void normal(World& world) {
   CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
   CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
 
+  world.hold({Button::L2, Button::F1, Button::B});  // the robot's own emergency stop: this program goes on
+  wait_ms(100);
+  CHECK(world.last().policy());
+  world.hold({});
   world.mode_machine = 9;  // another reported value goes back from the next command on, in RL and in damping
   wait_ms(50);
   CHECK(world.last().message.mode_machine() == 9 && world.last().policy());
-  world.press({Button::L2, Button::F1, Button::B});
+  world.inference_fault = 1;
   world.expect_damping();
+  world.inference_fault = 0;
   CHECK(world.last().message.mode_machine() == 9);
   world.mode_machine = kRobotModeMachine;
   CHECK(world.episode_starts == 1);
@@ -256,8 +261,6 @@ void start_checks(World& world) {
   world.corrupt = true;  // every message is rejected, so none is received
   refused("LowState: none received");
   world.corrupt = false;
-  world.hold({Button::L2, Button::F1, Button::B});
-  refused("stop is pressed");
   world.hold({Button::Select});
   refused("exit requested");
   world.hold({});
@@ -269,7 +272,6 @@ void start_checks(World& world) {
     refused(reason);
     early.join();
   };
-  refused_after_short_press({Button::L2, Button::F1, Button::B}, "stop is pressed");
   refused_after_short_press({Button::Select}, "exit requested");
   std::thread signal([&] {
     wait_ms(1000);
@@ -449,28 +451,20 @@ void timing(World& world) {
   CHECK(cycles > 6000 && misses * 1000 <= cycles && write_errors == 0);
 }
 
-void stop_during_inference(World& world) {
+// Select during an inference, over after 4 ms, before the control loop looks at the gamepad again: not even the target
+// being computed is sent, and an activation pressed together with it does nothing.
+void exit_during_inference(World& world) {
   world.to_rl();
   world.inference_ms = 8;
   wait_ms(100);
   for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
   wait_ms(1);
   const std::size_t start = world.count();
-  world.hold({Button::L2, Button::Up, Button::F1, Button::B});  // an activation together with the stop must not act after it
+  world.press({Button::L2, Button::Up, Button::Select}, 4);
   wait_ms(100);
-  for (const auto& command : world.since(start)) CHECK(command.damping());  // not even the target being computed
-  world.expect_damping();
-
-  // the same with a stop that is over, after 4 ms, before the control loop looks at the gamepad again
-  world.inference_ms = 0;
-  world.hold({});
-  wait_ms(50);
-  world.to_rl();
-  world.inference_ms = 8;
-  wait_ms(100);
-  for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
-  world.press({Button::L2, Button::F1, Button::B}, 4);
-  wait_ms(50);
+  const auto after = world.since(start);
+  CHECK(!after.empty());
+  for (const auto& command : after) CHECK(command.damping());
   world.expect_damping();
   world.exit();
 }
@@ -482,23 +476,14 @@ void gamepad(World& world) {
     CHECK_NEAR(world.vx, vx, 1e-6);
     CHECK_NEAR(world.wz, wz, 1e-6);
   };
-  // the old stop chord L2 + B does nothing; the emergency stop button (L2 + F1 + B) stops
+  // L2 + B (the robot's damping) and L2 + F1 + B (its emergency stop) are the robot's own: this program goes on
   wait_ms(100);
   world.hold({Button::L2, Button::B});
   wait_ms(100);
   CHECK(!world.last().damping());
-  world.press({Button::L2, Button::F1, Button::B});
-  world.expect_damping();
-  // a chord acts once: what is still held after a stop does not activate again
-  world.hold({Button::L2, Button::Up});
+  world.hold({Button::L2, Button::F1, Button::B});
   wait_ms(100);
   CHECK(!world.last().damping());
-  world.hold({Button::L2, Button::Up, Button::F1, Button::B});
-  wait_ms(100);
-  CHECK(world.last().damping());
-  world.hold({Button::L2, Button::Up});
-  wait_ms(100);
-  CHECK(world.last().damping());
   world.press({});
 
   world.to_rl();
@@ -540,7 +525,7 @@ void blocked_output(World& world) {
   }
   CHECK_NEAR(world.count() - start, 50, 3);
   world.to_rl();
-  world.press({Button::L2, Button::F1, Button::B});
+  world.inference_fault = 1;
   world.expect_damping();
   world.exit();
 }
@@ -581,7 +566,7 @@ int main(int argc, char** argv) {
   else if (name == "state_faults") state_faults(world);
   else if (name == "foreign_command") foreign_command(world);
   else if (name == "gamepad") gamepad(world);
-  else if (name == "stop_during_inference") stop_during_inference(world);
+  else if (name == "exit_during_inference") exit_during_inference(world);
   else if (blocked) blocked_output(world);
   else if (name == "timing") timing(world);
   else CHECK(false);

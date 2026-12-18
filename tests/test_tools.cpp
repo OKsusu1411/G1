@@ -16,7 +16,7 @@ using namespace g1;
 namespace {
 
 std::atomic<int> lowcmds{0}, fault{0};  // fault 1: another mode_machine; 2: every 10th message corrupt, motor error
-std::atomic<int> buttons{0};              // 1: the emergency stop L2 + F1 + B; 2: L2 + B only
+std::atomic<bool> buttons{false};         // L2 + F1 + B held
 
 void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
   auto next = std::chrono::steady_clock::now();
@@ -27,8 +27,7 @@ void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
     message.motor_state()[26].temperature()[1] = 61;
     const float sticks[5] = {0.1F, 0.2F, 0.3F, 0.4F, 0.5F};  // lx, rx, ry, l2, ly
     std::memcpy(message.wireless_remote().data() + 4, sticks, sizeof sticks);
-    if (buttons == 1) message.wireless_remote() = gamepad_packet({Button::L2, Button::F1, Button::B});
-    if (buttons == 2) message.wireless_remote() = gamepad_packet({Button::L2, Button::B});
+    if (buttons) message.wireless_remote() = gamepad_packet({Button::L2, Button::F1, Button::B});
     if (fault == 1) message.mode_machine(5);
     if (fault == 2) message.motor_state()[3].motorstate(0x80);
     seal(message);
@@ -76,12 +75,10 @@ int main(int argc, char** argv) {
   CHECK(says("slot 18 left_elbow_joint") && says("q   1.250 rad") && says("0 problem(s)"));
   CHECK(says("sticks (0.10, 0.50) (0.20, 0.30)"));
   CHECK(says("gamepad packet   changed 1 times, last: 00 00 00 00 cd cc cc 3d"));
-  CHECK(output.find("seen,") == std::string::npos);
-  buttons = 2;
-  CHECK(run(diagnostics + " sim 1") == 0 && output.find("emergency stop") == std::string::npos);  // L2 + B is not it
-  buttons = 1;
-  CHECK(run(diagnostics + " sim 1") == 0 && says("buttons seen 0x0260, emergency stop (L2 + F1 + B) seen"));
-  buttons = 0;
+  CHECK(says("buttons seen 0x0000,"));
+  buttons = true;
+  CHECK(run(diagnostics + " sim 1") == 0 && says("buttons seen 0x0260,"));
+  buttons = false;
 
   fault = 1;
   CHECK(run(diagnostics + " sim 1") == 0);

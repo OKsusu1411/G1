@@ -104,8 +104,8 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   }
   // The raw packet, too: whether it shows that the gamepad is switched off has to be found out on the robot.
   const g1::Gamepad& pad = robot.gamepad;
-  line("info", "gamepad", "buttons seen 0x%04x%s, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen,
-       robot.stop_pressed ? ", emergency stop (L2 + F1 + B) seen" : "", pad.lx, pad.ly, pad.rx, pad.ry);
+  line("info", "gamepad", "buttons seen 0x%04x, sticks (%.2f, %.2f) (%.2f, %.2f)", buttons_seen, pad.lx, pad.ly, pad.rx,
+       pad.ry);
   std::string packet;
   for (const std::uint8_t byte : newest_valid.wireless_remote()) {
     char hex[4];

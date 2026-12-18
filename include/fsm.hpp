@@ -1,9 +1,10 @@
 // The state machine of the controller. It decides; it never touches DDS, threads or the clock.
 //
 //   start checks ──> FixStand ──R1 + X──> RL
-//   FixStand, RL ──stop or fault──> Passive ──L2 + Up──> FixStand
+//   FixStand, RL ──fault──> Passive ──L2 + Up──> FixStand
 //   At the start the mode is Passive instead of FixStand if the robot lies too far (hardware mode only).
-//   stop = the emergency stop button of the remote, which arrives as L2 + F1 + B
+//   The emergency stop is the robot's own (L2 + F1 + B on the remote): afterwards its firmware ignores LowCmd until it
+//   is restarted (seen on the robot). This program does not react to it.
 //   any of these ── authority lost ──> Silent (nothing is sent any more, the program ends)
 //   any of these ── exit ──> Passive for 2 s, then Silent
 //
@@ -61,7 +62,7 @@ class Fsm {
   void policy_fault(const std::string& reason);
 
   // Directly before sending: may the command of this cycle still leave? `newest` was read after the policy step.
-  // Damping needs only authority. FixStand and RL also need a fresh robot state and no stop or exit. If not, nothing is
+  // Damping needs only authority. FixStand and RL also need a fresh robot state and no exit. If not, nothing is
   // sent, and the next update() reacts.
   bool may_publish(const FsmInput& newest);
 
