@@ -452,7 +452,7 @@ void timing(World& world) {
 }
 
 // Select during an inference, over after 4 ms, before the control loop looks at the gamepad again: not even the target
-// being computed is sent, and an activation pressed together with it does nothing.
+// being computed is sent, and the exit goes on to its end without another press.
 void exit_during_inference(World& world) {
   world.to_rl();
   world.inference_ms = 8;
@@ -460,13 +460,15 @@ void exit_during_inference(World& world) {
   for (int i = 0; i < 2000 && !world.inferring; ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
   wait_ms(1);
   const std::size_t start = world.count();
-  world.press({Button::L2, Button::Up, Button::Select}, 4);
+  world.press({Button::Select}, 4);
   wait_ms(100);
   const auto after = world.since(start);
   CHECK(!after.empty());
   for (const auto& command : after) CHECK(command.damping());
   world.expect_damping();
-  world.exit();
+  for (int i = 0; i < 300 && !world.loop_ended; ++i) wait_ms(10);
+  CHECK(world.loop_ended);
+  CHECK(world.controller.load()->return_control() == "simulation: no control to return");
 }
 
 // Sticks and buttons on their way through LowState, and what is left of them when the gamepad is gone.

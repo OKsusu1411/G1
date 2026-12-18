@@ -1,4 +1,5 @@
 build/
 build-*/
-# logs stay local
+# local data and logs are never published
+tests/data/
 *.csv

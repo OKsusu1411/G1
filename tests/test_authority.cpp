@@ -252,9 +252,9 @@ void release() {
   CHECK_REFUSED(release_motion_service(never), "motion service stopped answering after ReleaseMode");
   CHECK(service.releases() == 1);
 
-  // An abort (stop, exit) before the first ReleaseMode: none is sent
+  // An abort (exit) before the first ReleaseMode: none is sent
   service.set({"ai"}, true, std::chrono::milliseconds(0));
-  CHECK_REFUSED(release_motion_service([] { return true; }), "release aborted (stop or exit), motion service not released");
+  CHECK_REFUSED(release_motion_service([] { return true; }), "release aborted (exit), motion service not released");
   CHECK(service.releases() == 0);
 
   // An abort while waiting for the first ReleaseMode to take effect: no second one, the wait ends early
@@ -262,7 +262,7 @@ void release() {
   const auto abort_at = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   const auto aborted_start = std::chrono::steady_clock::now();
   CHECK_REFUSED(release_motion_service([abort_at] { return std::chrono::steady_clock::now() > abort_at; }),
-                "release aborted (stop or exit) during the release, the robot may be limp");
+                "release aborted (exit) during the release, the robot may be limp");
   CHECK(service.releases() == 1);
   CHECK(std::chrono::steady_clock::now() - aborted_start < std::chrono::seconds(3));
 
@@ -277,7 +277,7 @@ void release() {
   CHECK(service.releases() == 1);
 
   // The service sends LowCmd while it is active, as on the robot: the release goes on (the controller aborts it only for
-  // a stop or an exit), and afterwards the LowCmd has stopped for longer than the start check after the release needs
+  // an exit), and afterwards the LowCmd has stopped for longer than the start check after the release needs
   // (2 s listen in Controller::start)
   auto& observer = start_observer();
   service.set({"ai"}, true, std::chrono::milliseconds(1000));

@@ -40,7 +40,7 @@ Arm Input과 Leg Input을 순서대로 연결한다. 각 Agent의 Frame은 다�
 2. Projected gravity (3)
 3. Velocity command (3)
 4. Gait phase (sin, cos, 2)
-5. Joint position offset from default (default joint pos + current joint pos)
+5. Joint position offset from default (current joint pos − default joint pos)
 6. Joint velocity
 7. Previous raw action
 

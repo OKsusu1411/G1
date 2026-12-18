@@ -85,7 +85,7 @@ int main() {
   CHECK(snapshot.longest_gap_ns >= 25'000'000 && snapshot.longest_gap_ns < 500'000'000);
   CHECK(reader.read().longest_gap_ns == 0);
 
-  // ---- Gamepad: the newest packet, and stop and exit also if they were pressed only between two reads
+  // ---- Gamepad: the newest packet, and exit also if it was pressed only between two reads
   const auto with_gamepad = [&](const std::array<std::uint8_t, 40>& packet) {
     LowStateMsg changed = good;
     changed.wireless_remote() = packet;

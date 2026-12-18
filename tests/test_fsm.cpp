@@ -207,6 +207,13 @@ int main() {
     CHECK(bench.saw("exit sequence complete; publishing stopped"));
   }
 
+  {  // exit wins over an activation that FixStand would accept
+    Bench bench;
+    bench.to_fixstand();
+    bench.cycle([](auto& i) { i.requests.exit = true; i.requests.rl = true; });
+    CHECK(bench.fsm.mode() == Mode::Passive && bench.saw("FixStand -> Passive: exit"));
+  }
+
   // ---- Faults in RL
   fault_in_rl([](auto& i) { i.last_foreign_ns = i.now_ns - kMs; }, Mode::Silent, "another LowCmd publisher");
   fault_in_rl([](auto& i) { i.last_foreign_ns = 1; }, Mode::Silent, "another LowCmd publisher");  // however old

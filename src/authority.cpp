@@ -46,8 +46,8 @@ std::string release_motion_service(const std::function<bool()>& abort_requested)
   const std::string first_mode = mode;
   for (int attempt = 1; attempt <= kServiceAttempts; ++attempt) {
     if (abort_requested()) {
-      refuse(attempt == 1 ? "release aborted (stop or exit), motion service not released"
-                          : "release aborted (stop or exit) during the release, the robot may be limp");
+      refuse(attempt == 1 ? "release aborted (exit), motion service not released"
+                          : "release aborted (exit) during the release, the robot may be limp");
     }
     client.SetTimeout(5.0F);  // [s] as in the Unitree examples: the release itself can take a moment
     client.ReleaseMode();     // its return code is not trusted: only CheckMode answers whether it worked
@@ -61,7 +61,7 @@ std::string release_motion_service(const std::function<bool()>& abort_requested)
     }
     if (!answered) refuse("motion service stopped answering after ReleaseMode, the robot may be limp");
   }
-  if (abort_requested()) refuse("release aborted (stop or exit) during the release, the robot may be limp");
+  if (abort_requested()) refuse("release aborted (exit) during the release, the robot may be limp");
   refuse("motion service still active (" + mode + ") after " + std::to_string(kServiceAttempts) + " releases");
   return "";  // not reached
 }
