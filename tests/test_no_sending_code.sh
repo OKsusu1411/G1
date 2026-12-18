@@ -35,7 +35,7 @@ for function in release_motion_service return_motion_service; do
 done
 # main() gives control back after the control loop, once.
 run_line=$(grep -n 'controller\.run();' "$source/src/main.cpp" | cut -d: -f1)
-return_line=$(grep -n 'controller\.return_control()' "$source/src/main.cpp" | cut -d: -f1)
+return_line=$(grep -noE 'return_control[[:space:]]*\(' "$source/src/main.cpp" | cut -d: -f1)  # one line per call
 [ -n "$run_line" ] && [ "$(wc -w <<<"$return_line")" = 1 ] && [ "$return_line" -gt "$run_line" ] || {
   echo "FAIL: main() does not call return_control() once after run()"; status=1; }
 [ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics; ReleaseMode, SelectMode, Damp once each"

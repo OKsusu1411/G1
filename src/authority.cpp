@@ -92,20 +92,22 @@ std::string return_motion_service(const std::string& mode, const std::function<b
 
   int fsm_id = -1;
   std::string last;
+  const auto mode_changed = [&] { return !ask_mode(switcher, active) || active != mode; };
   for (int attempt = 1; attempt <= kServiceAttempts; ++attempt) {
     no_rival();
+    if (attempt > 1 && mode_changed()) fail("the active motion mode changed to '" + active + "' during the return");
     loco.SetTimeout(5.0F);
     const int32_t damped = loco.Damp();
-    bool mode_changed = false;
+    bool changed = false;
     const auto damping = [&] {  // also true when the selected mode is no longer the active one
-      mode_changed = !ask_mode(switcher, active) || active != mode;
-      if (mode_changed) return true;
       loco.SetTimeout(0.5F);
-      return loco.GetFsmId(fsm_id) == 0 && fsm_id == kDampFsmId;
+      const bool damp_state = loco.GetFsmId(fsm_id) == 0 && fsm_id == kDampFsmId;
+      changed = mode_changed();  // after the FSM query: its answer counts only for the selected mode
+      return changed || damp_state;
     };
     const bool done = wait_for(damping, kPoll, rival_appeared);
     no_rival();
-    if (mode_changed) fail("the active motion mode changed to '" + active + "' during the return");
+    if (changed) fail("the active motion mode changed to '" + active + "' during the return");
     if (done) {
       return "control returned to the motion service (" + mode + "), damping (SelectMode " + std::to_string(selected) +
              ", Damp " + std::to_string(damped) + ", FSM " + std::to_string(fsm_id) + ")";

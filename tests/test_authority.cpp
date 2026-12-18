@@ -125,10 +125,15 @@ class FakeLocoService : public unitree::robot::Server {
     answers_ = answers;
     requested_.clear();
     on_set_ = [] {};
+    on_get_ = [] {};
   }
   void on_set(std::function<void()> action) {  // runs at every SetFsmId, after it
     const std::lock_guard<std::mutex> lock(mutex_);
     on_set_ = std::move(action);
+  }
+  void on_get(std::function<void()> action) {  // runs at every GetFsmId, before its answer
+    const std::lock_guard<std::mutex> lock(mutex_);
+    on_get_ = std::move(action);
   }
   std::vector<int> requested() const {  // every SetFsmId
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -139,6 +144,7 @@ class FakeLocoService : public unitree::robot::Server {
   int32_t get_fsm_id(const std::string&, std::string& data) {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (!answers_) return 3104;
+    on_get_();
     unitree::robot::go2::JsonizeDataInt answer;
     answer.data = fsm_id_;
     data = unitree::common::ToJsonString(answer);
@@ -162,6 +168,7 @@ class FakeLocoService : public unitree::robot::Server {
   bool answers_ = true;
   std::vector<int> requested_;
   std::function<void()> on_set_ = [] {};
+  std::function<void()> on_get_ = [] {};
 };
 
 FakeMotionService& start_motion_service() {
@@ -317,6 +324,13 @@ void give_back() {
   service.set({}, true, milliseconds(0));
   loco.set(500, false);
   loco.on_set([&service] { service.set({"normal"}, true, milliseconds(0)); });
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "the active motion mode changed to 'normal' during the return");
+  CHECK(loco.requested() == damp);
+
+  // The mode changes while the FSM is asked, and the answer is damping: no success for the old mode
+  service.set({}, true, milliseconds(0));
+  loco.set(0, true);
+  loco.on_get([&service] { service.set({"normal"}, true, milliseconds(0)); });
   CHECK_REFUSED(return_motion_service("ai", no_rival), "the active motion mode changed to 'normal' during the return");
   CHECK(loco.requested() == damp);
   loco.set(0, true);
