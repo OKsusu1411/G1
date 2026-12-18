@@ -42,6 +42,7 @@ struct World {
   std::atomic<bool> robot_on{true}, corrupt{false};  // corrupt: every message with a wrong CRC
   std::atomic<bool> mixed{false};  // a message with a wrong CRC 1 ms after every valid one
   std::atomic<float> joint_q{0.2F};  // every joint of the fake robot [rad]
+  std::atomic<std::uint8_t> mode_machine{kRobotModeMachine};  // what the fake robot reports
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<int> inference_fault{0};  // 1 throw, 2 NaN
   std::atomic<std::int64_t> first_fault_ns{0};  // start of the first failing inference; 0 = none yet
@@ -77,6 +78,7 @@ struct World {
           const std::lock_guard<std::mutex> lock(mutex);
           message.wireless_remote() = gamepad;
         }
+        message.mode_machine(mode_machine);
         seal(message);
         if (corrupt) message.crc(message.crc() ^ 1U);
         if (robot_on) state.Write(message);
@@ -221,8 +223,13 @@ void normal(World& world) {
   CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
   CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
 
+  world.mode_machine = 9;  // another reported value goes back from the next command on, in RL and in damping
+  wait_ms(50);
+  CHECK(world.last().message.mode_machine() == 9 && world.last().policy());
   world.press({Button::L2, Button::F1, Button::B});
   world.expect_damping();
+  CHECK(world.last().message.mode_machine() == 9);
+  world.mode_machine = kRobotModeMachine;
   CHECK(world.episode_starts == 1);
   world.to_rl();  // a second episode works, and starts with a reset
   CHECK(world.episode_starts == 2);

@@ -53,16 +53,17 @@ void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, 
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
   if (received == 0) return;
 
-  // g1_ctrl sends this value back in LowCmd, as the Unitree SDK does. Its motor slots are those of the G1 23-DoF,
-  // which reports 4 (also one that is type 10 in the Explore app).
-  line("info", "machine type", "mode_machine %d (sent back unchanged in LowCmd; the slots of g1_ctrl are the G1 23-DoF's)",
-       int{newest.mode_machine()});
   line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
        int{newest.mode_pr()}, int{g1::kModePr});
   line(verdict(rejected == 0), "validity", "%llu valid, %llu rejected%s%s",
        static_cast<unsigned long long>(received - rejected), static_cast<unsigned long long>(rejected), rejected > 0 ? ", last reason: " : "",
        rejected > 0 ? g1::to_string(last_reject) : "");
   if (robot.received_ns == 0) return;  // nothing valid to look at
+
+  // That of the newest valid message: g1_ctrl sends it back in LowCmd, as the Unitree SDK does. Its motor slots are
+  // those of the G1 23-DoF, which reports 4 (also one that is type 10 in the Explore app).
+  line("info", "machine type", "mode_machine %d (sent back unchanged in LowCmd; the slots of g1_ctrl are the G1 23-DoF's)",
+       int{robot.mode_machine});
 
   const std::int64_t gap_ns = std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns);
   line(verdict(gap_ns <= g1::kStateTimeoutNs), "freshness", "longest time without a valid message %.1f ms",

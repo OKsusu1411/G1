@@ -114,7 +114,8 @@ const char* to_string(Reject reason) {
 }
 
 // CRC first: the other checks mean nothing for a damaged message. mode_machine and mode_pr are not checked: this
-// controller is for machine type 10 with mode_pr 0 only, and g1_diagnostics shows both before a run.
+// controller is for the G1 23-DoF (it reports mode_machine 4) with mode_pr 0 only, and g1_diagnostics shows both before
+// a run.
 Reject decode(const LowStateMsg& message, RobotState& state) {
   if (message.crc() != message_crc(message)) return Reject::Crc;
   for (const auto& motor : message.motor_state()) {

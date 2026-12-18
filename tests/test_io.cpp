@@ -66,6 +66,7 @@ int main() {
   pose[4] = 7;
   const LowStateMsg good = robot_message(7, pose);
   LowStateMsg corrupt = good;
+  corrupt.mode_machine(9);  // a value of a rejected message is not taken over
   corrupt.crc(corrupt.crc() ^ 1U);
   reader.receive(good);
   StateSnapshot snapshot = reader.read();
@@ -74,7 +75,8 @@ int main() {
   // A rejected message is dropped: the sample and its time stay those of the last valid message
   reader.receive(corrupt);
   const StateSnapshot after_reject = reader.read();
-  CHECK(after_reject.state.q[4] == 7 && after_reject.received_ns == snapshot.received_ns);
+  CHECK(after_reject.state.q[4] == 7 && after_reject.received_ns == snapshot.received_ns &&
+        after_reject.mode_machine == kRobotModeMachine);
 
   wait_ms(25);
   reader.receive(good);
