@@ -275,10 +275,13 @@ void policy_faults(World& world) {
     world.first_fault_ns = 0;
     world.inference_fault = fault;
     world.expect_damping();
-    // The command of the failing cycle is already damping: not its zero or NaN target, not the last RL target
+    // The failing cycle itself sends damping: not its zero or NaN target, not the last RL target, and not nothing (the
+    // next cycle would come 10 ms later). Assumes that the previous command, published about 10 ms before the failing
+    // inference, has arrived by then, like the other time limits of these tests.
     const auto after = world.since(start);
     const auto first = std::find_if(after.begin(), after.end(), [&](const auto& c) { return c.time_ns > world.first_fault_ns; });
     CHECK(world.first_fault_ns != 0 && first != after.end() && first->damping());
+    CHECK(first != after.end() && first->time_ns - world.first_fault_ns < 5'000'000);
     for (const auto& command : after) CHECK(command.policy() || command.damping());
     world.inference_fault = 0;
     world.to_rl();
