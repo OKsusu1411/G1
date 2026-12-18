@@ -61,6 +61,10 @@ class Fsm {
   // sent, and the next update() reacts.
   bool may_publish(const FsmInput& newest);
 
+  // Empty if only this program commands the motors: no foreign LowCmd and no answer other than "released" since the
+  // start. Also asked by Controller::return_control() after the last cycle.
+  std::string authority_problem(const FsmInput& input) const;
+
   Mode mode() const { return mode_; }
   bool finished() const { return mode_ == Mode::Silent; }
   bool lost_authority() const { return lost_authority_; }
@@ -82,7 +86,6 @@ class Fsm {
   void react(const Fault& fault, std::int64_t now_ns);
   void operator_requests(const FsmInput& input);
 
-  std::string authority_problem(const FsmInput& input) const;  // empty = only this program commands the motors
   std::string state_problem(const FsmInput& input) const;      // empty = the LowState is usable
   bool motion_service_released(const FsmInput& input) const;
   bool tilted_too_far(const RobotState& state) const;  // hardware mode only

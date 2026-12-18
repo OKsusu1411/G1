@@ -14,14 +14,15 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Asks `done` every 0.5 s until it is true or kServiceWaitS have passed (or `abort_requested`).
-bool wait_for(const std::function<bool()>& done, const std::function<bool()>& abort_requested = [] { return false; }) {
+// Asks `done` at once and then every `interval` until it is true or kServiceWaitS have passed (or `abort_requested`).
+bool wait_for(const std::function<bool()>& done, std::chrono::milliseconds interval,
+              const std::function<bool()>& abort_requested) {
   const auto give_up = Clock::now() + std::chrono::duration<double>(kServiceWaitS);
-  do {
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  while (true) {
     if (done()) return true;
-  } while (Clock::now() < give_up && !abort_requested());
-  return false;
+    if (Clock::now() >= give_up || abort_requested()) return false;
+    std::this_thread::sleep_for(interval);
+  }
 }
 
 // CheckMode; false = no answer.
@@ -51,7 +52,11 @@ std::string release_motion_service(const std::function<bool()>& abort_requested)
     client.SetTimeout(5.0F);  // [s] as in the Unitree examples: the release itself can take a moment
     client.ReleaseMode();     // its return code is not trusted: only CheckMode answers whether it worked
     bool answered = true;
-    if (wait_for([&] { answered = ask_mode(client, mode); return answered && mode.empty(); }, abort_requested)) {
+    const auto released = [&] {
+      answered = ask_mode(client, mode);
+      return answered && mode.empty();
+    };
+    if (wait_for(released, std::chrono::milliseconds(500), abort_requested)) {
       return first_mode;
     }
     if (!answered) refuse("motion service stopped answering after ReleaseMode, the robot may be limp");
@@ -61,33 +66,47 @@ std::string release_motion_service(const std::function<bool()>& abort_requested)
   return "";  // not reached
 }
 
-std::string return_motion_service(const std::string& mode) {
+std::string return_motion_service(const std::string& mode, const std::function<bool()>& rival_appeared) {
+  // Both clients are ready before the selection: Damp must follow it at once, because the state the locomotion
+  // service starts in is not known. Its answers are polled every 0.1 s for the same reason.
+  constexpr std::chrono::milliseconds kPoll(100);
   unitree::robot::b2::MotionSwitcherClient switcher;
   switcher.Init();
+  unitree::robot::g1::LocoClient loco;
+  loco.Init();
   const auto fail = [](const std::string& reason) { throw std::runtime_error(reason); };
+  const auto no_rival = [&] {
+    if (rival_appeared()) fail("another LowCmd publisher appeared during the return");
+  };
 
   std::string active;
   if (!ask_mode(switcher, active)) fail("motion service does not answer");
   if (!active.empty()) fail("a motion mode is already active (" + active + "), left as it is");
+  no_rival();
   switcher.SetTimeout(5.0F);  // [s] like ReleaseMode
   const int32_t selected = switcher.SelectMode(mode);
-  if (!wait_for([&] { return ask_mode(switcher, active) && active == mode; })) {
+  if (!wait_for([&] { return ask_mode(switcher, active) && active == mode; }, kPoll, rival_appeared)) {
+    no_rival();
     fail("SelectMode(" + mode + ") returned " + std::to_string(selected) + ", but CheckMode reports '" + active + "'");
   }
 
-  // Damping at once: the state the locomotion service starts in is not known.
-  unitree::robot::g1::LocoClient loco;
-  loco.Init();
   int fsm_id = -1;
   std::string last;
   for (int attempt = 1; attempt <= kServiceAttempts; ++attempt) {
+    no_rival();
     loco.SetTimeout(5.0F);
     const int32_t damped = loco.Damp();
-    const auto damping = [&] {
+    bool mode_changed = false;
+    const auto damping = [&] {  // also true when the selected mode is no longer the active one
+      mode_changed = !ask_mode(switcher, active) || active != mode;
+      if (mode_changed) return true;
       loco.SetTimeout(0.5F);
       return loco.GetFsmId(fsm_id) == 0 && fsm_id == kDampFsmId;
     };
-    if (wait_for(damping)) {
+    const bool done = wait_for(damping, kPoll, rival_appeared);
+    no_rival();
+    if (mode_changed) fail("the active motion mode changed to '" + active + "' during the return");
+    if (done) {
       return "control returned to the motion service (" + mode + "), damping (SelectMode " + std::to_string(selected) +
              ", Damp " + std::to_string(damped) + ", FSM " + std::to_string(fsm_id) + ")";
     }

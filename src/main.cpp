@@ -66,18 +66,25 @@ int run() {
   std::fflush(stdout);
   controller.run();
 
-  std::printf("%s", controller.report().c_str());
-
   // 6. Nothing is sent any more. Hardware mode, normal end: control back to the robot's motion service, in damping.
+  //    Printed only afterwards, because writing to a stalled terminal can block.
+  std::string returned;
+  bool return_failed = false;
   try {
-    std::printf("g1_ctrl: %s\n", controller.return_control().c_str());
+    returned = controller.return_control();
   } catch (const std::exception& error) {
+    returned = error.what();
+    return_failed = true;
+  }
+  std::printf("%s", controller.report().c_str());
+  if (return_failed) {
     std::printf("g1_ctrl: CONTROL NOT RETURNED: %s.\n"
                 "No other mode was selected and no LowCmd is sent: the robot may be limp or in an unknown state of its\n"
                 "own controller. Recover by hand with the robot's own procedure.\n",
-                error.what());
+                returned.c_str());
     return 1;
   }
+  std::printf("g1_ctrl: %s\n", returned.c_str());
   return controller.lost_authority() ? 3 : 0;
 }
 

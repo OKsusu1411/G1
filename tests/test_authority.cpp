@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstdio>
 #include <deque>
+#include <functional>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -122,6 +124,11 @@ class FakeLocoService : public unitree::robot::Server {
     works_ = works;
     answers_ = answers;
     requested_.clear();
+    on_set_ = [] {};
+  }
+  void on_set(std::function<void()> action) {  // runs at every SetFsmId, after it
+    const std::lock_guard<std::mutex> lock(mutex_);
+    on_set_ = std::move(action);
   }
   std::vector<int> requested() const {  // every SetFsmId
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -144,6 +151,7 @@ class FakeLocoService : public unitree::robot::Server {
     unitree::common::FromJsonString(parameter, request);
     requested_.push_back(request.data);
     if (works_) fsm_id_ = request.data;
+    on_set_();
     data = "{}";
     return 0;
   }
@@ -153,6 +161,7 @@ class FakeLocoService : public unitree::robot::Server {
   bool works_ = true;
   bool answers_ = true;
   std::vector<int> requested_;
+  std::function<void()> on_set_ = [] {};
 };
 
 FakeMotionService& start_motion_service() {
@@ -244,9 +253,10 @@ void give_back() {
   using std::chrono::milliseconds;
   using Answer = FakeMotionService::Answer;
   const std::vector<int> damp{kDampFsmId};
+  const auto no_rival = [] { return false; };
 
   // No motion service at all: fails, nothing selected
-  CHECK_REFUSED(return_motion_service("ai"), "motion service does not answer");
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "motion service does not answer");
 
   auto& service = start_motion_service();
   auto& loco = *new FakeLocoService;
@@ -258,7 +268,7 @@ void give_back() {
   for (int start_state : {0, 500}) {  // zero torque, walking
     service.set({}, true, milliseconds(0));
     loco.set(start_state, true);
-    const std::string result = return_motion_service("ai");
+    const std::string result = return_motion_service("ai", no_rival);
     CHECK(result.find("control returned to the motion service (ai), damping") == 0);
     CHECK(service.selected() == std::vector<std::string>{"ai"} && loco.requested() == damp);
   }
@@ -266,31 +276,55 @@ void give_back() {
   // The motion service does not answer: fails, nothing selected, no Damp
   service.set({}, true, milliseconds(0), Answer::Never);
   loco.set(0, true);
-  CHECK_REFUSED(return_motion_service("ai"), "motion service does not answer");
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "motion service does not answer");
   CHECK(service.selected().empty() && loco.requested().empty());
 
   // Someone else activated a mode in the meantime: left as it is
   service.set({"normal"}, true, milliseconds(0));
-  CHECK_REFUSED(return_motion_service("ai"), "a motion mode is already active (normal), left as it is");
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "a motion mode is already active (normal), left as it is");
   CHECK(service.selected().empty() && loco.requested().empty());
 
   // SelectMode does not take effect: fails after the wait, no Damp, no second selection
   service.set({}, true, milliseconds(0));
   service.selection_fails();
-  CHECK_REFUSED(return_motion_service("ai"), "SelectMode(ai) returned 0, but CheckMode reports ''");
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "SelectMode(ai) returned 0, but CheckMode reports ''");
   CHECK(service.selected() == std::vector<std::string>{"ai"} && loco.requested().empty());
 
   // Damp does not take effect: fails after kServiceAttempts Damp, nothing else requested
   service.set({}, true, milliseconds(0));
   loco.set(500, false);
-  CHECK_REFUSED(return_motion_service("ai"), "motion service ai is active, but damping is not confirmed after 3 Damp");
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "motion service ai is active, but damping is not confirmed after 3 Damp");
   CHECK(service.selected() == std::vector<std::string>{"ai"} &&
         loco.requested() == std::vector<int>(kServiceAttempts, kDampFsmId));
+
+  // A foreign LowCmd before the selection: nothing selected
+  service.set({}, true, milliseconds(0));
+  loco.set(0, true);
+  CHECK_REFUSED(return_motion_service("ai", [] { return true; }), "another LowCmd publisher appeared during the return");
+  CHECK(service.selected().empty() && loco.requested().empty());
+
+  // A foreign LowCmd after the first Damp: ends the wait early, no second Damp
+  service.set({}, true, milliseconds(0));
+  loco.set(500, false);
+  std::atomic<bool> rival{false};
+  loco.on_set([&rival] { rival = true; });
+  const auto rival_start = std::chrono::steady_clock::now();
+  CHECK_REFUSED(return_motion_service("ai", [&rival] { return rival.load(); }),
+                "another LowCmd publisher appeared during the return");
+  CHECK(loco.requested() == damp && std::chrono::steady_clock::now() - rival_start < std::chrono::seconds(2));
+
+  // Someone changes the motion mode after the first Damp: detected, no second Damp, no success
+  service.set({}, true, milliseconds(0));
+  loco.set(500, false);
+  loco.on_set([&service] { service.set({"normal"}, true, milliseconds(0)); });
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "the active motion mode changed to 'normal' during the return");
+  CHECK(loco.requested() == damp);
+  loco.set(0, true);
 
   // The locomotion service does not answer: the same failure, no other mode selected
   service.set({}, true, milliseconds(0));
   loco.set(0, true, false);
-  CHECK_REFUSED(return_motion_service("ai"), "damping is not confirmed");
+  CHECK_REFUSED(return_motion_service("ai", no_rival), "damping is not confirmed");
   CHECK(service.selected() == std::vector<std::string>{"ai"});
 }
 

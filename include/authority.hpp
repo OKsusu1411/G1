@@ -38,12 +38,13 @@ inline constexpr int kDampFsmId = 1;          // the locomotion service's dampin
 std::string release_motion_service(const std::function<bool()>& abort_requested);
 
 // Gives the motors back after the last LowCmd: SelectMode(`mode`), the mode released at the start, confirmed by
-// CheckMode; then Damp(), confirmed by GetFsmId == kDampFsmId, at most kServiceAttempts times. The robot is put into
-// damping and never into the walking state it had before. Returns what happened, for the log. Throws with the reason if
-// a step is not confirmed, or if a mode is already active (it is left as it is): then nothing else is selected and the
-// operator must recover by hand. Only Controller::return_control() calls it. g1_diagnostics contains both functions
+// CheckMode; then at once Damp(), confirmed by GetFsmId == kDampFsmId while CheckMode still reports `mode`, at most
+// kServiceAttempts times; answers are polled every 0.1 s. The robot is put into damping and never into the walking
+// state it had before. Returns what happened, for the log. Throws with the reason if a step is not confirmed, a mode is
+// already active (it is left as it is), the active mode changes, or `rival_appeared` (a foreign LowCmd) becomes true:
+// then nothing else is selected and the operator must recover by hand. Only Controller::return_control() calls it. g1_diagnostics contains both functions
 // unused (tests/test_no_sending_code.sh checks the calls).
-std::string return_motion_service(const std::string& mode);
+std::string return_motion_service(const std::string& mode, const std::function<bool()>& rival_appeared);
 
 class MotionServiceMonitor {
  public:

@@ -170,7 +170,13 @@ std::string Controller::return_control() {
   if (fsm_.lost_authority()) return "control not returned: authority was lost";
   if (!config_.hardware) return "simulation: no control to return";
   if (released_mode_.empty()) return "control not returned: no motion mode was active at the start, the robot stays limp";
-  return return_motion_service(released_mode_);
+  // Authority can also change after the last cycle: asked again now, and a foreign LowCmd during the return ends it.
+  const FsmInput now = set_fsm(reader_.peek());
+  const std::string rival = fsm_.authority_problem(now);
+  if (!rival.empty()) throw std::runtime_error("authority lost after the last command (" + rival + "), nothing selected");
+  return return_motion_service(released_mode_, [this, foreign_ns = now.last_foreign_ns] {
+    return publisher_.last_foreign_ns() != foreign_ns;
+  });
 }
 
 std::string Controller::report() const {
