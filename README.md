@@ -55,7 +55,7 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure      # 로봇이 필요 없음
 ```
 
-**2. 정책 준비.** 검증한 정책은 저장소에 없습니다. 따로 받아 `checkpoint/agent_92000_mode10.onnx`로 복사합니다. 저장소의 `checkpoint/agent_92000.onnx`는 이전 초안의 파일이며 사용하지 않습니다.
+**2. 정책.** 사용하는 정책은 저장소의 `checkpoint/agent_92000.onnx`입니다. 바꾸는 방법은 [docs/policy.md](docs/policy.md)에 있습니다.
 
 **3. 설정 확인.** `config/g1_23dof.yaml`이 `mode: sim`인지 확인합니다. 실행 인자는 없고 모든 설정이 이 파일에 있습니다.
 

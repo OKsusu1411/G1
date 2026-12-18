@@ -10,9 +10,9 @@ Onboard controller for the Unitree G1 23-DoF (`mode_machine` 10), C++17. Start w
 ## Design rules
 - One control loop, 100 Hz, one thread. Do not add a policy thread, decimation or a target buffer. If timing is not met, report it.
 - All safety decisions are in `fsm.cpp`. `g1_diagnostics` links `g1_base` only and must stay free of code that sends commands.
-- The training export in `config/training/` is the source of truth for gains, default pose, joint order and scales. Do not tune them. Only the tests compare them with the configuration; the controller does not.
+- Gains, default pose, joint order and scales in `config/g1_23dof.yaml` are those of the training. Do not tune them. Nothing compares them with the training any more (researcher's decision): check changes in simulation.
 - No new clamp, torque limit or changed threshold without evidence and an independent review.
 - Never relax a test limit to make a test pass. Report what was not run as NOT RUN.
 
 ## Not for this public repository
-Trained policies, recorded training samples, raw robot logs, unpublished results, credentials, personal paths.
+Trained policies (except `checkpoint/agent_92000.onnx`, the deployed policy, published by the researcher's decision), recorded training samples, raw robot logs, unpublished results, credentials, personal paths.

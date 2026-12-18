@@ -3,8 +3,7 @@ function(g1_test name)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE g1_control)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
-  target_compile_definitions(${name} PRIVATE SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    TRAINING_EXPORT="${CMAKE_SOURCE_DIR}/config/training/agent_92000_mode10.json")  # of the policy in g1_23dof.yaml
+  target_compile_definitions(${name} PRIVATE SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endfunction()
 function(g1_run name)  # NAME PROGRAM [ARGUMENT...]
   add_test(NAME ${name} COMMAND timeout -k 5 60 ${ARGN})

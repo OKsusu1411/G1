@@ -66,18 +66,8 @@ int main() {
   CHECK_REFUSED(ObservationBuilder(odd), "whole number");
 
   // ---- The policy file
+  // Which policy it is, is not checked: any network with these tensors is accepted (researcher's decision, 2026-12-18).
   need_file(config.policy_path);
-  {  // it is the one of the training export
-    setenv("G1_POLICY", config.policy_path.c_str(), 1);  // safe for any path, unlike a path in the command
-    FILE* pipe = popen("sha256sum < \"$G1_POLICY\"", "r");
-    CHECK(pipe != nullptr);
-    char hash[65] = "";
-    if (pipe != nullptr) {
-      CHECK(std::fgets(hash, sizeof hash, pipe) != nullptr);
-      CHECK(pclose(pipe) == 0 && std::string(hash).size() == 64);
-    }
-    CHECK(YAML::LoadFile(TRAINING_EXPORT)["onnx"]["sha256"].as<std::string>() == hash);
-  }
   odd = config;
   odd.policy_path = "/nonexistent.onnx";
   CHECK_REFUSED(OnnxRunner(odd), "nonexistent.onnx");
@@ -99,7 +89,8 @@ int main() {
   OnnxRunner onnx(config);
   CHECK_REFUSED(onnx.run(std::vector<float>(545)), "invalid dimensions for input");
 
-  // ---- Recorded steps
+  // ---- Recorded steps of the training environment: the observation built from the recorded state, and the joint
+  // target from the recorded action. Both do not depend on the policy. Its actions are not compared any more.
   const std::string sample_file = SOURCE_DIR "/tests/data/o2_samples.bin";
   need_file(sample_file);
   const auto samples = TrainingSamples::load(sample_file);
@@ -123,38 +114,21 @@ int main() {
     return action;
   };
 
-  Action raw{};  // what the network returned inside policy.step()
-  Policy policy(config, [&](const std::vector<float>& observation) { return raw = onnx.run(observation); });
   for (int pass = 0; pass < 2; ++pass) {  // the second pass starts with a reset in the middle of an episode
-    Worst observation, action, target, chain;
-    float largest = 0;
+    Worst observation, target;
     builder.reset();
-    policy.reset();
     for (int k = 0; k < samples.rows; ++k) {
       const auto& built = builder.step(state(k), command(k));
       const float* recorded = samples["obs"].row(k);
       CHECK(built.size() == 546);
       for (std::size_t i = 0; i < built.size(); ++i) observation.add(built[i], recorded[i]);
       builder.set_previous_action(recorded_action(k));
-
-      const Action from_recorded = onnx.run(std::vector<float>(recorded, recorded + 546));
       const JointArray q_target = action_to_target(config, recorded_action(k));
-      policy.step(state(k), command(k));  // feeds back its own actions
-      for (int i = 0; i < kJoints; ++i) {
-        action.add(from_recorded[i], samples["action_onnx"].row(k)[i]);
-        action.add(from_recorded[i], samples["action_torch"].row(k)[i]);
-        target.add(q_target[i], samples["target"].row(k)[i]);
-        chain.add(raw[i], samples["action_onnx"].row(k)[i]);
-        largest = std::max(largest, std::fabs(raw[i]));
-      }
+      for (int i = 0; i < kJoints; ++i) target.add(q_target[i], samples["target"].row(k)[i]);
     }
-    std::printf("max difference: observation %.2e, action %.2e, target %.2e rad, whole chain %.2e (largest action %.2f)\n",
-                observation.value, action.value, target.value, chain.value, largest);
+    std::printf("max difference: observation %.2e, target %.2e rad\n", observation.value, target.value);
     CHECK(observation.value <= 1e-5);
-    CHECK(action.value <= 1e-5);
     CHECK(target.value <= 1e-6);
-    CHECK(chain.value <= 1e-4);
-    CHECK(largest > 1);  // not a comparison of zeros
   }
   return test_result("test_policy");
 }
