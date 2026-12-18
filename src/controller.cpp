@@ -57,13 +57,14 @@ void Controller::start() {
   };
   StateSnapshot robot = listen();
 
-  // Hardware mode: control is taken only when everything else is ready and all other start checks pass. A stop or exit
-  // ends the release. Then the motion service is watched, and all checks are made again after another listen.
+  // Hardware mode: control is taken only when everything else is ready and all other start checks pass. A stop, an
+  // exit or a new foreign LowCmd ends the release. Then the motion service is watched, and all checks are made again
+  // after another listen.
   if (config_.hardware) {
     fsm_.check_start(set_fsm(robot), false);
-    const auto abort_requested = [this] {
+    const auto abort_requested = [this, foreign_ns = publisher_.last_foreign_ns()] {
       const StateSnapshot now = reader_.peek();  // the button flags stay set until the next read()
-      return exit_requested_ || now.stop_pressed || now.exit_pressed;
+      return exit_requested_ || now.stop_pressed || now.exit_pressed || publisher_.last_foreign_ns() != foreign_ns;
     };
     const std::string line = "g1_ctrl: " + release_motion_service(abort_requested) + "\n";
     [[maybe_unused]] const ssize_t written = write(console_, line.data(), line.size());

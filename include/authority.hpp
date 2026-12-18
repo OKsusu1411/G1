@@ -25,7 +25,8 @@ struct AuthorityStatus {
 };
 
 // Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most kReleaseAttempts
-// times (the Unitree examples repeat without limit). After each ReleaseMode, CheckMode every 0.5 s for kReleaseWaitS.
+// times (the Unitree examples repeat without limit). After each ReleaseMode, CheckMode every 0.5 s until kReleaseWaitS
+// have passed; the last answer can come up to 1 s later (one pause and one question).
 // Only CheckMode decides, not the return code of ReleaseMode. Returns what happened, for the log. Throws, with nothing
 // sent, if the service does not answer, is still active, or `abort_requested` (asked before each ReleaseMode and while
 // waiting) becomes true. The robot goes limp when the service lets go of it.

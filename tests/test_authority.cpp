@@ -108,17 +108,17 @@ int main() {
   CHECK_REFUSED(release_motion_service(never), "motion service stopped answering after ReleaseMode");
   CHECK(service.releases() == 1);
 
-  // Stop or exit before the first ReleaseMode: none is sent
+  // An abort (stop, exit, another LowCmd publisher) before the first ReleaseMode: none is sent
   service.set({"ai"}, true, std::chrono::milliseconds(0));
-  CHECK_REFUSED(release_motion_service([] { return true; }), "stop or exit requested, motion service not released");
+  CHECK_REFUSED(release_motion_service([] { return true; }), "release aborted (stop, exit or another LowCmd publisher), motion service not released");
   CHECK(service.releases() == 0);
 
-  // Stop or exit while waiting for the first ReleaseMode to take effect: no second one, the wait ends early
+  // An abort while waiting for the first ReleaseMode to take effect: no second one, the wait ends early
   service.set({"ai"}, false, std::chrono::milliseconds(0));
   const auto abort_at = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   const auto aborted_start = std::chrono::steady_clock::now();
   CHECK_REFUSED(release_motion_service([abort_at] { return std::chrono::steady_clock::now() > abort_at; }),
-                "stop or exit requested during the release, the robot may be limp");
+                "release aborted (stop, exit or another LowCmd publisher) during the release, the robot may be limp");
   CHECK(service.releases() == 1);
   CHECK(std::chrono::steady_clock::now() - aborted_start < std::chrono::seconds(3));
 

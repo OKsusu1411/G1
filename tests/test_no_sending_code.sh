@@ -20,8 +20,9 @@ grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_>' <<<"$symbols" || { echo "F
 source=$(dirname "$0")/..
 calls=$(grep -rnoE 'ReleaseMode[[:space:]]*\(' "$source/src" "$source/tools" "$source/include" | cut -d: -f1)
 [ "$calls" = "$source/src/authority.cpp" ] || { echo "FAIL: ReleaseMode not exactly once, in: $calls"; status=1; }
-calls=$(grep -rnoE 'release_motion_service[[:space:]]*\(' "$source/src" "$source/tools" | cut -d: -f1 | grep -v '/authority.cpp$')
-[ "$calls" = "$source/src/controller.cpp" ] || { echo "FAIL: release_motion_service called in: $calls"; status=1; }
+found=$(grep -rnoE 'release_motion_service[[:space:]]*\(' "$source/src" "$source/tools" | cut -d: -f1 | sort | tr '\n' ' ')
+[ "$found" = "$source/src/authority.cpp $source/src/controller.cpp " ] || {  # the definition, the one call
+  echo "FAIL: release_motion_service not exactly defined once and called once: $found"; status=1; }
 grep -rnE 'SelectMode[[:space:]]*\(' "$source/src" "$source/tools" "$source/include" && { echo "FAIL: a motion mode is selected"; status=1; }
 [ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics, one ReleaseMode, no SelectMode"
 exit $status
