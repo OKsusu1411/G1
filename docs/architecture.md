@@ -41,7 +41,7 @@ Hardware mode에서는 이 제어 경로와 별도로 Unitree Motion Service의 
 | `io.cpp` | `LowState` 수신, 검증 및 최신 robot state 관리 |
 | `gamepad.cpp` | Unitree remote 입력을 Mode 전환 및 velocity command로 변환 |
 | `policy.cpp` | Observation 구성, history 관리, ONNX inference, action-to-target 변환 |
-| `command_publisher.cpp` | `LowState`처리, `LowCmd` 생성 및 송신, 외부 `LowCmd` 감지 |
+| `command_publisher.cpp` | `LowCmd` 생성 및 송신, 외부 `LowCmd` 감지 |
 | `authority.cpp` | Hardware mode의 Motion Service 해제, 상태 감시 및 제어권 반환 |
 | `config/g1_23dof.yaml` | Controller와 policy에 필요한 parameter 정의 |
 
