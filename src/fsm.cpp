@@ -61,7 +61,7 @@ void Fsm::update(const FsmInput& input) {
   }
 
   const Fault fault = check_fault(input);
-  if (fault.reaction == Reaction::None) {
+  if (fault.status == FaultStatus::None) {
     operator_requests(input);  // only a healthy cycle may activate something
   } else {
     react(fault, input.now_ns);
@@ -78,29 +78,29 @@ void Fsm::check_policy_fault(const std::string& reason) { go(Mode::Passive, "pol
 Fsm::Fault Fsm::check_fault(const FsmInput& input) const {
   // 1. This program is no longer the only one that commands the motors.
   const std::string rival = authority_problem(input);
-  if (!rival.empty()) return {Reaction::Authority, rival};
+  if (!rival.empty()) return {FaultStatus::Authority, rival};
 
   // 2. Exit. Once begun, the damping goes on whatever the robot state is.
-  if (input.requests.exit || exiting_) return {Reaction::Exit, "exit"};
+  if (input.requests.exit || exiting_) return {FaultStatus::Exit, "exit"};
 
   // 3. The robot state cannot be trusted.
   const std::string problem = state_problem(input);
-  if (!problem.empty()) return {Reaction::Damp, "LowState: " + problem};
+  if (!problem.empty()) return {FaultStatus::Stale, "LowState: " + problem};
   return {};
 }
 
 void Fsm::react(const Fault& fault, std::int64_t now_ns) {
-  switch (fault.reaction) {
-    case Reaction::None:
+  switch (fault.status) {
+    case FaultStatus::None:
       break;
-    case Reaction::Damp:
+    case FaultStatus::Stale:
       go(Mode::Passive, fault.reason);  // no effect, and no event, if it is Passive already
       break;
-    case Reaction::Authority:  // two programs that command the same motors are worse than none
+    case FaultStatus::Authority:  // two programs that command the same motors are worse than none
       go(Mode::Terminated, "authority lost; publishing stopped (" + fault.reason + ")");
       lost_authority_ = true;
       break;
-    case Reaction::Exit:
+    case FaultStatus::Exit:
       if (!exiting_) {
         exiting_ = true;
         exit_start_ns_ = now_ns;

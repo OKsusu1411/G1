@@ -1,127 +1,363 @@
-# 구조와 안전 조건
+# G1 Onboard Controller Architecture
 
-## 시작
+## 1. Overview
 
-`Controller::start()`가 DDS 토픽을 연 뒤 2초 동안 수신만 하고 `Fsm::start`로 한 번 검사합니다. 로봇 모드에서는 이 검사를 자체 제어기와 다른 LowCmd 항목을 빼고 먼저 한 번 하고, 통과하면 자체 제어기를 해제한 뒤(아래 "제어권") 다시 2초 수신하고 모든 항목을 검사합니다. 하나라도 어긋나면 `g1_ctrl`은 아무 명령도 보내지 않고 종료 코드 1로 끝납니다. 다시 시도하려면 프로그램을 다시 실행합니다.
+본 프로젝트는 Unitree G1 23-DoF에서 학습된 ONNX policy를 실제 로봇에서 실행하기 위한 코드 베이스이다.
 
-- LowState가 유효함: 유효한 메시지를 받았고, 마지막 0.5초 동안 유효한 메시지 사이에 20 ms를 넘는 공백이 없음
-- 2초 동안 종료(Select, Ctrl-C) 요청이 한 번도 없음. 검사 중에 누른 FixStand, RL 버튼은 무시함
-- 로봇 모드: 자체 제어기가 "해제됨"이라고 1초 안에 응답함
-- 최근 0.5초 동안 다른 LowCmd가 없음. 로봇 모드에서는 해제 뒤에만 검사함: 해제 전의 LowCmd는 자체 제어기의 것일 수 있음
+전체 제어 경로는 다음과 같다.
 
-통과하면 FixStand로 제어 루프를 시작합니다. 첫 제어 주기에 읽은 최신 유효 LowState의 관절각에서 출발해 3초 동안 기본 자세로 보간하며(시작 검사와 첫 주기 사이가 늦어져도 보간이 짧아지지 않음), Passive에서 L2 + ↑로 들어갈 때와 같습니다. RL은 R1 + X로만 들어갑니다. 이때까지의 다른 LowCmd와 자체 제어기 응답 시각을 기억해 두고, 이후에 새로 생기면 제어권 상실로 처리합니다.
+```text
+LowState
+   ↓
+StateReader
+   ↓
+Controller
+   ↓
+FSM ────────────────┐
+   ↓                 │
+FixStand / RL        │ Passive
+   ↓                 │
+Joint Target         │
+   └───────┬─────────┘
+           ↓
+   CommandPublisher
+           ↓
+        LowCmd
+           ↓
+          G1
+```
 
-## 제어 루프
+Hardware mode에서는 이 제어 경로와 별도로 Unitree Motion Service의 제어권을 인수·감시·반환한다.
 
-`src/controller.cpp`의 `run_cycle()`이 한 주기입니다. 모든 단계가 한 스레드에서 순서대로 실행됩니다.
+---
 
-1. 최신 LowState와 그 안의 조종기 입력, 다른 프로그램의 명령 여부, 제어권 상태를 읽습니다.
-2. `Fsm::update`가 안전 검사를 하고, 이상이 없을 때만 조작 요청을 처리합니다. 전체 검사는 한 주기에 이 한 번뿐입니다.
-3. 명령을 계산합니다. 관절 목표는 FixStand이면 `Fsm::fixstand_target`이, RL이면 정책이 1에서 읽은 상태로 관측을 만들고 추론해서 정합니다. 추론이 실패하면 정책 이상으로 처리해 Passive로 바꾸고, 같은 주기에 감쇠를 보냅니다. 관절 목표가 유한한지는 검사하지 않습니다. LowCmd는 `command_publisher`가 만듭니다: Passive는 감쇠만 있는 명령(`passive_command`), FixStand와 RL은 같은 학습 게인의 위치 PD 명령(`position_command`)입니다.
-4. 보내기 전에 다시 확인하지 않습니다. 추론 중에 생긴 일(종료 요청, 상태 공백, 다른 LowCmd)은 다음 주기의 2에서 처리하므로, 그 사이에 계산한 명령 하나는 나갈 수 있습니다.
-5. 명령을 보냅니다.
-6. 다음 주기까지 기다립니다. 주기를 놓쳤다는 이유로 명령을 버리지는 않습니다. 놓친 시점부터 다시 시작하며, 밀린 명령을 몰아서 보내지 않습니다.
+## 2. Main Components
 
-제어 루프 밖의 스레드는 명령을 만들거나 보내지 않습니다: DDS 수신(SDK), 제어권 조회(로봇 모드에서만).
-
-두 주기 사이에 생겼다가 사라지는 사건(수신 공백, 종료 버튼)은 `StateReader`가 기억했다가 다음 주기에 전달합니다. 4의 확인은 이 기록을 지우지 않습니다.
-
-## 조종기 입력
-
-`LowState.wireless_remote`의 40바이트가 유일한 조작 입력입니다(`include/gamepad.hpp`). FixStand와 RL 버튼은 unitree_rl_lab의 G1 23-DoF 설정을 따르고, Select로 종료하는 것은 unitree_rl_gym과 같습니다. 비상 정지(L2 + F1 + B)는 로봇 자체 기능이며 이 프로그램은 읽지 않습니다. 비상 정지 뒤에는 로봇이 재부팅 전까지 LowCmd를 무시합니다. L2 + B, L2 + R2 같은 로봇 자체 조합에도 반응하지 않습니다.
-
-- **종료(Select)**는 누르고 있는 동안 계속 유효하며, 같은 주기의 다른 요청보다 우선합니다. 유효한 LowState마다 검사해 기억하므로 두 주기 사이에 짧게 눌러도 놓치지 않습니다.
-- **FixStand(L2 + ↑)와 RL(R1 + X)**은 첫 버튼을 누른 상태에서 두 번째 버튼이 눌리는 순간에 한 번만 유효합니다. 100 Hz로 비교하므로 10 ms보다 짧게 누르면 놓칠 수 있습니다. 계속 누르고 있어도 다시 켜지지 않습니다.
-- **속도 명령**은 스틱 변위에 비례합니다. 끝까지 기울이면 학습 범위의 끝입니다. 스틱 값이 1 %보다 작거나(Unitree 예제의 값) 유한하지 않으면 0으로 보고, ±1을 넘으면 ±1로 봅니다. 평활화는 하지 않습니다.
-- `vx` 범위가 0부터이므로 스틱을 뒤로 당겨도 후진하지 않습니다. 스틱을 기울인 채 RL을 켜면 그 속도로 시작합니다.
-
-**조종기 연결이 끊겼을 때.** 패킷에는 연결 여부를 알려 주는 문서화된 값이 없습니다. SDK의 G1 수신 코드(`dds_wrapper/robots/g1/g1_sub.h`)는 40바이트가 모두 0인 상태가 3초 이어지면 조종기가 꺼진 것으로 봅니다. 끊기면 0이 온다는 단서이지만 현재 펌웨어에서 확인된 것은 아닙니다. 결과는 로봇이 그때 무엇을 보내는지에 달려 있습니다.
-
-| 로봇이 보내는 것 | 제어기의 동작 |
+| Module | 역할 |
 |---|---|
-| LowState 자체가 끊김 | 20 ms 뒤 Passive |
-| 조종기 부분이 모두 0 | 속도 명령 0, RL은 계속됨 |
-| 마지막 값을 반복 | **마지막 속도 명령이 유지됨.** 스틱을 가만히 들고 있는 것과 구별할 수 없음 |
+| `main.cpp` | 설정 및 ONNX 초기화, DDS network 선택, signal 처리, Controller 실행 및 종료 |
+| `controller.cpp` | 시작 절차와 100 Hz control loop를 관리하고 각 module의 실행 순서를 조정 |
+| `fsm.cpp` | Finite State Machine (FSM)을 의미하며, 현재 제어 Mode와 fault detection, 그에따른 reaction을 결정 |
+| `io.cpp` | `LowState` 수신, 검증 및 최신 robot state 관리 |
+| `gamepad.cpp` | Unitree remote 입력을 Mode 전환 및 velocity command로 변환 |
+| `policy.cpp` | Observation 구성, history 관리, ONNX inference, action-to-target 변환 |
+| `command_publisher.cpp` | `LowState`처리, `LowCmd` 생성 및 송신, 외부 `LowCmd` 감지 |
+| `authority.cpp` | Hardware mode의 Motion Service 해제, 상태 감시 및 제어권 반환 |
+| `config/g1_23dof.yaml` | Controller와 policy에 필요한 parameter 정의 |
 
-어느 경우인지는 로봇에서 확인해야 합니다([hardware.md](hardware.md)). 마지막 경우라면 감지 방법을 정하기 전에는 RL에서 속도 명령을 주지 않습니다. 조종기가 끊기면 정지 버튼도 쓸 수 없고, Ctrl-C와 물리적 정지 수단만 남습니다.
+---
 
-## 이상 조건
+## 3. Program Startup
 
-위에 있는 것이 우선합니다.
+`main.cpp`는 다음 순서로 프로그램을 초기화한다.
 
-| 조건 | 기준 | 결과 |
-|---|---|---|
-| 다른 프로그램이 LowCmd를 보냄 | 전송 시작 이후 1회 | Terminated, 종료 코드 3 |
-| 로봇 자체 제어기가 활성 또는 응답 없음 (로봇 모드) | 1초 안에 "해제됨" 응답이 없음, 또는 전송 시작 이후 다른 응답이 1회라도 있었음 | Terminated, 종료 코드 3 |
-| 종료 요청 | Select, Ctrl-C, SIGTERM, SIGHUP | 2초 감쇠, Terminated, 로봇 모드에서는 자체 제어기로 반환(감쇠) 후 종료 |
-| LowState가 오래됨 또는 공백 | 20 ms 초과 | Passive |
-| 정책 이상: 추론 실패 | 1회 | Passive |
+```text
+Load YAML configuration
+        ↓
+Create ONNX Runtime session
+        ↓
+Create Controller
+        ↓
+Select DDS network
+        ↓
+Register exit signals
+        ↓
+Controller::start()
+        ↓
+Controller::run()
+        ↓
+Controller::return_control()
+        ↓
+Exit
+```
 
-- Passive로 떨어진 뒤 자동으로 복귀하지 않습니다.
-- 검사를 통과하지 못한 LowState(CRC 오류, 유한하지 않은 값)는 버리기만 합니다. 그런 메시지만 오면 유효한 메시지가 끊긴 것이므로 20 ms 뒤 Passive가 됩니다. 유효한 메시지 사이에 섞여 오는 거부 메시지는, 유효한 메시지끼리의 간격이 20 ms를 넘지 않는 한 아무 영향이 없습니다.
-- 시한과 감쇠 값은 검토를 거친 값이며 설정 파일이 아니라 코드에 있습니다(`fsm.cpp`, LowState 시한은 `io.hpp`, 제어권 응답 시한은 `authority.hpp`, Passive 감쇠는 `command_publisher.cpp`).
-- 기울기 보호는 없습니다. 로봇이 넘어져도 제어기는 FixStand나 RL을 계속합니다. 로봇의 비상 정지와 지지 장치로 대비합니다.
-- 목표 각도와 토크를 제한하지 않습니다.
-- 받은 `mode_machine`과 `mode_pr`은 확인하지 않습니다. LowCmd의 `mode_machine`에는 가장 최근의 유효한 LowState가 보고한 값을 그대로 넣습니다. Unitree SDK 예제와 `dds_wrapper/robots/g1/g1_pub.h`가 이렇게 합니다(연구자 결정, 2026-12-18). 실제 로봇(Explore 앱에서 기종 10)은 4를 보고하고, `unitree_rl_lab`의 G1 23-DoF 배포 코드도 4를 보냅니다. `mode_pr`은 0(pitch / roll)으로 정해 보냅니다. 받은 값을 되돌려 보내도 모터 슬롯 배치, 관절 순서, 정책과 게인은 G1 23-DoF 그대로이므로, 다른 기종(예: 29-DoF는 5)에서는 이 제어기를 쓰지 않습니다. 로봇이 이 LowCmd를 받아들이는지는 아직 실기에서 확인하지 않았습니다.
-- RL 명령의 나이는 제한하지 않습니다. 추론이 오래 걸려도, 추론을 시작할 때의 상태로 계산한 목표를 그대로 보냅니다. 추론 시간은 로봇의 컴퓨터에서 따로 확인해야 합니다([hardware.md](hardware.md)).
-- RL은 FixStand에서 언제든 켤 수 있습니다. 관절이 기본 자세에 닿았는지는 제어기가 확인하지 않으므로 운용자가 확인합니다.
+### Simulation
 
-## 한계
+Simulation mode는 DDS domain 1과 loopback interface(`lo`)를 사용한다.
 
-- **루프가 멈추면 감쇠도 정지도 보낼 수 없습니다.** 추론이나 DDS 쓰기가 멈추면 새 명령이 나가지 않으며, 그때 모터가 어떻게 움직이는지는 확인되지 않았습니다. 추론이 끝날 때까지는 아무것도 전송되지 않습니다. 이 프로그램과 무관한 물리적 정지 수단이 필요합니다.
-- 위 기준의 반응은 제어기가 그 상황을 알게 된 다음 주기에 나타납니다(루프가 제때 돌 때 최대 10 ms). 자체 제어기의 상태는 0.5초마다 묻고 답을 기다리므로 그만큼 늦게 알 수 있습니다.
-- DDS에는 전송 허가가 없습니다. 다른 프로그램이 토픽을 열기만 하고 보내지 않으면 알 수 없습니다. 자신의 명령은 최근 13개(0.13초)의 CRC로 구별합니다.
-- 전송이 중단된 뒤 로봇 펌웨어가 어떻게 동작하는지는 확인되지 않았습니다.
+### Hardware
 
-## 제어권
+Hardware mode는 DDS domain 0과 설정된 network interface(`eth0`)를 사용한다.
 
-Unitree 예제(`g1_ankle_swing_example` 등)는 시작할 때 `CheckMode`로 활성 모드를 묻고, 이름이 비어 있을 때까지 `ReleaseMode`를 제한 없이 반복합니다. 이 제어기는 로봇 모드에서 한 번만, 정해진 순서로 해제합니다(`release_motion_service`, `src/authority.cpp`).
+`Controller::start()`는 다음 순서로 동작한다.
 
-1. 설정, 정책(첫 추론 포함), DDS, LowState 수신과 LowCmd 송신 준비를 먼저 마칩니다. 송신 준비는 아무것도 보내지 않습니다.
-2. 사람이 터미널에서 `HARDWARE`를 입력한 뒤에만 해제합니다.
-3. 해제 전에 2초 동안 수신하고, 자체 제어기와 다른 LowCmd 항목을 뺀 시작 검사(종료 요청 없음, LowState 유효)를 통과해야 합니다. 실패하면 해제하지 않고 끝냅니다. 다른 LowCmd를 여기서 보지 않는 이유는 아래에 있습니다.
-4. `CheckMode`가 응답하지 않으면 시작하지 않습니다. 이미 비어 있으면 해제하지 않습니다. 활성이면 `ReleaseMode`(응답 대기 최대 5초) 뒤 0.5초마다 `CheckMode`(응답 대기 0.5초)로 5초가 지날 때까지 확인하고(마지막 응답은 최대 약 6초), 최대 3회까지 반복합니다. 그래도 활성이거나 응답이 없어지면 다시 해제하지 않고 시작하지 않습니다. `ReleaseMode`의 반환값은 믿지 않고 `CheckMode`의 응답으로만 판단합니다.
-5. 해제 중 Select, Ctrl-C가 들어오면 다음 `ReleaseMode`를 보내지 않고 끝냅니다. 이미 보낸 `ReleaseMode`는 되돌리지 않으므로 로봇의 힘이 빠져 있을 수 있습니다.
-6. 해제 뒤 감시를 시작하고 다시 2초 수신한 뒤, 자체 제어기의 "해제됨" 응답과 "최근 0.5초 동안 다른 LowCmd 없음"을 포함한 모든 시작 검사를 통과해야 첫 명령을 보냅니다.
+1. `LowState` 및 `LowCmd` subscriber/publisher 초기화
+2. 약 2초간 state 수신 및 시작 조건 확인
+3. Hardware mode에서 Unitree Motion Service 해제
+4. Motion Service monitor 시작
+5. 다시 약 2초간 state와 제어권 상태 확인
+6. 조건을 통과하면 `FixStand`로 시작
 
-**해제 전의 LowCmd.** 실제 로봇은 자체 제어기(`ai`)가 활성일 때 Zero Torque 상태(L2 + Y)에서도 rt/lowcmd를 약 1 kHz로 보냈습니다(2026-12-18 읽기 전용 진단, 다른 프로그램은 실행하지 않음). 누가 보냈는지는 DDS로 구별할 수 없습니다. 그래서 해제 전에는 다른 LowCmd를 거부 사유로 삼지 않고, 해제가 확인된 뒤에는 모든 LowCmd가 멈춰 있어야 합니다. 자체 제어기의 것이면 해제와 함께 멈추고, 다른 프로그램의 것이면 계속되므로 시작을 거부합니다. 이 검사가 보장하는 것은 "시작 검사 시점까지 0.5초 동안 다른 LowCmd를 받지 못했음"까지입니다. 매 주기 FSM 갱신에서 새 LowCmd가 있었는지 확인하지만, 그 뒤 실제 송신까지 사이에 도착한 메시지, 그 사이에 시작한 발행자, DDS에서 잃은 메시지, CRC가 우연히 우리 메시지와 같은 메시지는 송신 전에 알 수 없습니다. 받은 다른 LowCmd는 그것을 본 다음 주기의 FSM 갱신에서 제어권 상실로 처리합니다(Terminated). 다른 프로그램이 함께 보내고 있어 시작을 거부하면, 자체 제어기는 이미 해제되었고 로봇은 그 프로그램의 명령을 받는 상태로 남습니다. 실제 로봇의 LowCmd가 해제 뒤 멈추는지는 아직 확인하지 않았습니다. 멈추지 않으면 매번 `another LowCmd publisher`로 시작을 거부합니다.
+Motion Service 해제 전에는 Unitree 기본 controller가 `LowCmd`를 송신할 수 있으므로 외부 `LowCmd` 여부를 시작 거부 조건으로 사용하지 않는다.
 
-해제는 제어 루프 밖에서 한 번만 합니다. 이후에는 감시 스레드가 `CheckMode`만 0.5초마다 묻고, 자체 제어기가 다시 활성화되면 다시 해제하지 않고 제어권 상실로 처리합니다. 시뮬레이션에서는 해제도 감시도 하지 않습니다.
+해제 이후에는 Motion Service가 released 상태이고 외부 `LowCmd`가 일정 시간 동안 없어야 Controller가 시작된다.
 
-### 반환
+---
 
-정상 종료(Select, Ctrl-C, SIGTERM, SIGHUP)에서만, 로봇 모드에서 시작 때 해제한 모드를 기록해 두었다가 돌려줍니다(`return_motion_service`, `Controller::return_control`). 제어 루프 안에서는 호출하지 않습니다.
+## 4. Control Loop
 
-1. 2초 감쇠 뒤 Terminated가 되어 LowCmd 송신이 끝난 다음, `main()`이 `_Exit` 전에 한 번 호출합니다. 결과는 반환이 끝난 뒤에 출력합니다(멈춘 터미널에 쓰다가 반환이 늦어지지 않도록).
-2. 마지막 주기 이후에 제어권이 바뀌었을 수 있으므로 다시 확인합니다. 시작 이후 다른 LowCmd가 있었거나 자체 제어기가 "해제됨" 외의 응답을 했으면 아무것도 선택하지 않고 실패로 끝냅니다. `SelectMode` 직전에 다른 LowCmd를 한 번 더 확인합니다.
-3. `CheckMode`가 응답하지 않거나, 이미 다른 모드가 활성이면 아무것도 바꾸지 않고 실패로 끝냅니다.
-4. 두 클라이언트를 미리 준비한 뒤, 기록한 모드로 `SelectMode`를 보내고 `CheckMode`가 그 모드를 보고할 때까지 0.1초마다, 최대 약 5초 확인합니다.
-5. 곧바로 `LocoClient::Damp()`(FSM 1, 조종기의 L2 + B)를 보내고 `GetFsmId`가 1을 보고할 때까지 0.1초마다, 최대 약 5초 확인하며, 최대 3회 반복합니다. 이전의 보행 상태로는 보내지 않습니다. 이 동안 활성 모드가 바뀌면 실패로 끝냅니다. 선택한 자체 제어기는 다시 LowCmd를 보낼 수 있으므로 `SelectMode` 이후의 LowCmd는 실패 사유가 아닙니다.
-6. 성공 여부는 상태 조회로만 판단하고, SDK 반환값은 결과 문구에 함께 출력합니다.
+`Controller::run()`은 설정된 100 Hz 주기로 `run_cycle()`을 반복한다.
 
-실패하면 다른 모드를 켜거나 LowCmd 송신을 다시 시작하지 않고, 원인과 수동 복구가 필요하다는 안내를 출력하고 종료 코드 1로 끝납니다. 반환하지 않는 경우는 다음과 같습니다.
+한 control cycle은 다음 순서로 진행된다.
 
-| 상황 | 동작 |
+```text
+1. Read latest LowState
+        ↓
+2. Build FsmInput
+        ↓
+3. FSM update
+        ↓
+4. Compute command
+   ├─ Passive  → damping command
+   ├─ FixStand → interpolated joint target
+   └─ RL       → observation → ONNX → joint target
+        ↓
+5. Publish LowCmd
+        ↓
+6. Wait until next 10 ms cycle
+```
+
+제어 루프는 하나의 thread에서 순차적으로 실행된다. 놓친 cycle을 다시 몰아서 실행하지 않고, 현재 시점을 기준으로 다음 주기를 다시 설정한다.
+
+RL 이외의 Mode에서는 policy history를 reset한다. RL에서 inference exception이 발생하면 FSM이 Passive로 전환되고 해당 cycle부터 damping command가 사용된다.
+
+---
+
+## 5. Finite-State Machine
+
+Controller는 네 개의 Mode를 사용한다.
+
+| Mode | 동작 |
 |---|---|
-| 로봇 자체 비상 정지 (L2 + F1 + B) | 제어기는 반응하지 않고 계속 실행하며, 로봇은 재부팅 전까지 명령을 무시함. Select로 종료하면 반환을 시도하지만, 비상 정지 상태에서 반환되는지는 확인되지 않음 |
-| 제어권 상실 | 즉시 송신 중단, 반환 없이 종료 코드 3 |
-| 시작 때 활성 모드가 없었음 | 반환할 모드가 없으므로 로봇은 제어기 없이 남음(출력으로 알림) |
-| 시뮬레이션 | 반환 생략 |
+| `Passive` | `kp = 0`, 고정 damping gain으로 관절 감쇠 |
+| `FixStand` | 진입 시 관절각에서 default pose까지 3초 동안 선형 보간 후 유지 |
+| `RL` | ONNX policy가 생성한 joint target을 학습 PD gain으로 tracking |
+| `Terminated` | `LowCmd` 송신을 종료하고 control loop를 끝냄 |
 
-`SelectMode` 뒤의 LowCmd는 자체 제어기의 것과 그때 새로 시작한 다른 프로그램의 것을 구별할 수 없으므로, 다른 프로그램이 있어도 반환이 감쇠 성공으로 보고될 수 있습니다. 이 제어기의 송신은 그 전에 끝나 있습니다.
+기본 Mode flow는 다음과 같다.
 
-확인되지 않은 점: G1 펌웨어의 모드 이름, `SelectMode` 직후 보행 서비스가 어떤 상태로 시작하는지(서거나 걷는 상태로 시작하면 `Damp` 전까지 움직일 수 있음), `SelectMode` 직후의 `Damp`가 받아들여지는지. 모의 서비스 시험만 수행했습니다.
+```text
+Start
+  ↓
+FixStand ───── R1 + X → RL
+  ↑
+  │
+L2 + Up
+  │
+Passive
 
-읽기 전용 `g1_diagnostics`는 해제와 반환 함수를 호출하지 않습니다. 두 함수는 각각 한 곳에서만 호출되고, `ReleaseMode`, `SelectMode`, `Damp`도 각각 한 번만 호출되며 SDK `LocoClient`의 다른 명령은 쓰지 않습니다. `main()`이 제어 루프 뒤에 반환을 한 번 부르는지도 확인합니다(`tests/test_no_sending_code.sh`가 소스와 SDK 헤더에서 확인).
+LowState / Policy fault
+FixStand or RL → Passive
 
-`CheckMode`의 빈 이름은 자체 동작 제어기가 활성이 아니라는 뜻일 뿐입니다. 조종기의 기본 기능이 모두 꺼졌다는 뜻은 아닙니다. 로봇이 그 때문에 LowCmd를 보내면 제어권 상실로 감지하지만, 다른 방식으로 개입하면 알 수 없습니다.
+Exit request (Select)
+Any Mode → Passive (2 s) → Terminated
 
-## 좌표와 순서
+Authority loss (외부 LowCmd감지)
+Any Mode → Terminated
+```
 
-- 프로그램 내부는 모두 관절 공간 23개이며, 순서는 `types.hpp`의 `kJointNames`이고 설정 파일의 배열도 같습니다. SDK 모터 슬롯은 `io.cpp`와 `command_publisher.cpp`에만 나옵니다. 슬롯 13, 14, 20, 21, 27, 28과 29 이상은 0으로 보냅니다.
-- 정책의 관절 순서는 다릅니다. 팔 11개(허리 먼저), 다리 12개이고 **왼쪽과 오른쪽이 번갈아** 나옵니다. 설정 파일에 이름으로 적혀 있습니다.
-- 쿼터니언은 (w, x, y, z), 각속도는 골반 좌표계입니다. 관측 구성은 `include/policy.hpp`에 있습니다.
+### Operator Requests
 
-## 화면 출력
+| 입력 | 기능 |
+|---|---|
+| `L2 + Up` | Passive → FixStand |
+| `R1 + X` | FixStand → RL |
+| `Select` | 정상 종료 요청 |
+| Left Stick | Forward velocity command |
+| Right Stick | Yaw velocity command |
 
-상태 전환, 이상, 거부한 요청만 한 줄씩 출력합니다. 제어 루프가 직접 출력하지만 터미널이나 파이프의 읽는 쪽을 기다리지 않습니다. 막혀 있으면 그 줄을 버립니다. 로봇 모드는 이것이 보장되는 터미널 창, SSH, 파이프에서만 시작합니다. 파일이나 로봇 본체의 텍스트 콘솔(tty1 등)로 출력하면 시작하지 않습니다. 종료할 때 주기 수, deadline miss, 쓰기 오류 횟수를 출력합니다. 파일 기록 기능은 없습니다.
+Unitree 기본 Emergency Stop은 robot firmware의 기능을 사용하며 Controller 내부의 Mode 전환 입력으로 처리하지 않는다.
+
+### FaultStatus
+
+FSM은 fault에 대해 다음 Status를 사용한다.
+
+| FaultStatus | 의미 | 동작|
+|---|---|----|
+| `None` | fault 없는 정상상태 | operator request 처리 | 
+| `Stale` | `LowState`가 오래되거나 수신이 안된경우  | Passive로 전환 |
+| `Exit` | exit request가 들어온 상태 | 2초간 Passive 후 정상 종료 |
+| `Authority` | 외부 LowCmd 감지. 제어권 상실로 판단 | 즉시 Terminated |
+
+특히, `Authority`는 정상적인 Mode 전환이 아니라 런타임도중 발생할 수 있는 다른 `LowCmd` publisher가 나타나거나 Motion Service의 released 상태가 유지되지 않는 경우에 대한 terminal fault 처리이다.
+
+---
+
+## 6. Robot State and Gamepad Input
+
+`StateReader`는 Unitree `rt/lowstate`를 비동기로 수신한다.
+
+유효한 message에서 다음 정보를 Controller에 제공한다.
+
+- 23개 joint position / velocity
+- pelvis IMU quaternion
+- pelvis angular velocity
+- wireless remote packet
+- `mode_machine`
+- 수신 시각 및 유효 message 간 최대 gap
+
+LowState는 CRC와 주요 numeric field의 finite 여부를 확인한 뒤 사용한다.
+
+---
+
+## 7. Policy Pipeline
+
+RL Mode에서는 다음 pipeline으로 policy를 실행한다.
+
+```text
+RobotState + VelocityCommand
+          ↓
+ObservationBuilder
+          ↓
+Observation [1, N]
+          ↓
+ONNX Runtime
+          ↓
+Action [1, 23]
+          ↓
+Action-to-Target
+          ↓
+Joint Target [23]
+```
+
+Observation은 Arm agent와 Leg agent의 frame을 순서대로 연결하며 각 frame은 다음 정보를 포함한다.
+
+- base angular velocity
+- projected gravity
+- velocity command
+- gait phase
+- joint position relative to default pose
+- joint velocity
+- previous action
+- history frames
+
+현재 설정에서는 5-step history를 사용한다.
+
+Policy output은 다음 식으로 joint target으로 변환된다.
+
+```text
+q_target = q_default + action_scale × action
+```
+
+Policy joint order는 `arm_joint_order`, `leg_joint_order`를 통해 robot joint order로 변환된다.
+
+---
+
+## 8. LowCmd Generation
+
+`CommandPublisher`는 현재 Mode에 따라 두 종류의 command를 생성한다.
+
+### Position Command
+
+FixStand와 RL에서 사용한다.
+
+```text
+q  = target joint position
+kp = configured stiffness
+kd = configured damping
+```
+
+### Passive Command
+
+Passive에서 사용한다.
+
+```text
+q  = 0
+kp = 0
+kd = passive damping
+```
+
+`mode_pr`은 PR ankle mode로 고정하고, `mode_machine`은 최신 유효 `LowState`에서 받은 값을 그대로 `LowCmd`에 사용한다.
+
+`CommandPublisher`는 자신이 최근 전송한 message의 CRC를 기억하여 `rt/lowcmd`에서 관찰되는 다른 command를 외부 publisher의 command로 구분한다.
+
+---
+
+## 9. Authority Management
+
+Hardware mode에서는 Unitree Motion Service와 onboard controller가 동시에 motor command를 관리하지 않도록 별도의 authority workflow를 사용한다.
+
+### Take Control
+
+```text
+CheckMode
+   ↓
+ReleaseMode
+   ↓
+Check released state
+   ↓
+Confirm foreign LowCmd is absent
+   ↓
+Start controller
+```
+
+`release_motion_service()`는 기존 active mode를 기억하고 Motion Service가 실제로 released 상태가 되었는지 `CheckMode()`로 확인한다.
+
+### Runtime Monitoring
+
+`MotionServiceMonitor`는 별도 thread에서 주기적으로 `CheckMode()`를 수행한다.
+
+FSM은 다음 상황을 authority loss로 판단한다.
+
+- Controller 시작 이후 새로운 외부 `LowCmd`가 관찰됨
+- Motion Service가 released 상태가 아님
+- Motion Service released 상태를 유효한 시간 내 확인할 수 없음
+
+Authority loss가 발생하면 Controller는 추가 command를 보내지 않고 `Terminated`로 전환한다.
+
+### Return Control
+
+정상 종료에서는 다음 순서로 제어권을 Unitree Motion Service에 반환한다.
+
+```text
+Passive damping for 2 s
+        ↓
+Stop own LowCmd
+        ↓
+Select previous Motion Service mode
+        ↓
+Request Unitree Damping
+        ↓
+Confirm damping state
+```
+
+Authority loss로 종료된 경우에는 자동으로 제어권 반환을 시도하지 않는다.
+
+---
+
+## 10. Thread and DDS Structure
+
+Controller의 핵심 제어 계산은 Main Thread에서 수행한다.
+
+| 실행 주체 | 역할 |
+|---|---|
+| Main Thread | FSM, policy inference, command 생성·송신, 100 Hz timing |
+| LowState DDS Callback | State validation 및 최신 `StateSnapshot` 갱신 |
+| LowCmd DDS Callback | 외부 `LowCmd` 감지 |
+| Motion Service Monitor | Hardware mode에서 Motion Service 상태 조회 |
+
+비동기 callback은 state와 authority 정보를 갱신하지만 motor command를 직접 생성하거나 송신하지 않는다.
+
+따라서 실제 motor command의 생성 순서는 Main Thread의 control loop에서 일관되게 관리된다.
+
+---
+
+## 11. Configuration Boundary
+
+`config/g1_23dof.yaml`은 다음 runtime 설정을 관리한다.
+
+- simulation / hardware mode
+- hardware network interface
+- control frequency
+- default joint position
+- PD gains
+- ONNX policy path
+- policy history length
+- action scale
+- gait phase period
+- velocity command range
+- policy joint order
+
+Policy와 함께 학습된 parameter는 deployment 단계에서 임의로 변경하지 않는다.
+
+빌드 및 검증 절차는 [`build.md`](build.md), 실제 로봇 운용 절차는 [`hardware.md`](hardware.md), policy 설정과 교체 방법은 [`policy.md`](policy.md)를 따른다.

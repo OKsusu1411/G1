@@ -76,9 +76,9 @@ class Fsm {
   std::vector<std::string> take_events();
 
  private:
-  enum class Reaction { None, Damp, Exit, Authority };
+  enum class FaultStatus { None, Stale, Exit, Authority };
   struct Fault {
-    Reaction reaction = Reaction::None;
+    FaultStatus status = FaultStatus::None;
     std::string reason;
   };
   Fault check_fault(const FsmInput& input) const;
