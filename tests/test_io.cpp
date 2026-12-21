@@ -33,7 +33,7 @@ int main() {
 
   // ---- Decoding: every joint from its own slot, nothing from the unused ones
   LowStateMsg message = robot_message(42);
-  for (std::size_t slot = 0; slot < kMotorSlots; ++slot) {
+  for (std::size_t slot = 0; slot < MotorSlots; ++slot) {
     message.motor_state()[slot].q(static_cast<float>(slot));
     message.motor_state()[slot].dq(100 + static_cast<float>(slot));
   }
@@ -42,9 +42,9 @@ int main() {
   RobotState state;
   CHECK(decode(message, state) == Reject::None);
   CHECK(state.gyro[2] == 3);
-  for (int i = 0; i < kJoints; ++i) {
-    CHECK(state.q[i] == static_cast<float>(kJointSlots[i]));
-    CHECK(state.dq[i] == static_cast<float>(100 + kJointSlots[i]));
+  for (int i = 0; i < Joints; ++i) {
+    CHECK(state.q[i] == static_cast<float>(JointSlots[i]));
+    CHECK(state.dq[i] == static_cast<float>(100 + JointSlots[i]));
   }
 
   // ---- Rejection
@@ -67,13 +67,13 @@ int main() {
   corrupt.crc(corrupt.crc() ^ 1U);
   reader.receive(good);
   StateSnapshot snapshot = reader.read();
-  CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0 && snapshot.mode_machine == kRobotModeMachine);
+  CHECK(snapshot.state.q[4] == 7 && snapshot.received_ns != 0 && snapshot.mode_machine == RobotModeMachine);
 
   // A rejected message is dropped: the sample and its time stay those of the last valid message
   reader.receive(corrupt);
   const StateSnapshot after_reject = reader.read();
   CHECK(after_reject.state.q[4] == 7 && after_reject.received_ns == snapshot.received_ns &&
-        after_reject.mode_machine == kRobotModeMachine);
+        after_reject.mode_machine == RobotModeMachine);
 
   wait_ms(25);
   reader.receive(good);
@@ -113,22 +113,22 @@ int main() {
 
   // ---- LowCmd: 23 joints in mode 1 with dq = tau = 0, the 12 other slots zero
   JointArray q{}, kp{}, kd{};
-  for (int i = 0; i < kJoints; ++i) {
+  for (int i = 0; i < Joints; ++i) {
     const auto v = static_cast<float>(i + 1);
     q[i] = v;
     kp[i] = 200 + v;
     kd[i] = 300 + v;
   }
-  constexpr std::uint8_t kReported = 7;  // any value the robot reports goes back unchanged
-  const LowCmdMsg sent = position_command(kReported, q, kp, kd);
-  const LowCmdMsg passive = passive_command(kReported);
+  constexpr std::uint8_t Reported = 7;  // any value the robot reports goes back unchanged
+  const LowCmdMsg sent = position_command(Reported, q, kp, kd);
+  const LowCmdMsg passive = passive_command(Reported);
   for (const LowCmdMsg* command : {&sent, &passive}) {
-    CHECK(command->mode_machine() == kReported && command->mode_pr() == 0 && command->crc() == message_crc(*command));
+    CHECK(command->mode_machine() == Reported && command->mode_pr() == 0 && command->crc() == message_crc(*command));
     int used = 0;
-    for (int slot = 0; slot < kMotorSlots; ++slot) {
+    for (int slot = 0; slot < MotorSlots; ++slot) {
       const auto& motor = command->motor_cmd()[static_cast<std::size_t>(slot)];
       int joint = -1;
-      for (int i = 0; i < kJoints; ++i) joint = kJointSlots[i] == slot ? i : joint;
+      for (int i = 0; i < Joints; ++i) joint = JointSlots[i] == slot ? i : joint;
       used += joint >= 0 ? 1 : 0;
       if (joint < 0) {
         CHECK(motor.mode() == 0 && motor.q() == 0 && motor.dq() == 0 && motor.kp() == 0 && motor.kd() == 0 &&
@@ -149,10 +149,10 @@ int main() {
   open_simulation_network();
   auto& publisher = *new CommandPublisher;  // never destroyed, see io.hpp
   publisher.start();
-  auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(kLowCmdTopic);
+  auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(LowCmdTopic);
   static std::atomic<float> newest{0};
   monitor.InitChannel([](const void* data) {
-    newest = static_cast<const LowCmdMsg*>(data)->motor_cmd()[static_cast<std::size_t>(kJointSlots[0])].q();
+    newest = static_cast<const LowCmdMsg*>(data)->motor_cmd()[static_cast<std::size_t>(JointSlots[0])].q();
   });
   wait_ms(100);
   CHECK(publisher.publish(sent));
@@ -164,7 +164,7 @@ int main() {
   JointArray other = q;
   for (int i = 0; i < 13; ++i) {
     other[0] = static_cast<float>(20 + i);
-    publisher.publish(position_command(kRobotModeMachine, other, kp, kd));
+    publisher.publish(position_command(RobotModeMachine, other, kp, kd));
   }
   wait_ms(50);
   CHECK(publisher.last_foreign_ns() == 0);

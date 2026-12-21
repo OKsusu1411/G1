@@ -31,7 +31,7 @@ policy_path: ../checkpoint/<your/onnx/filename>
 | `vx_range`, `wz_range` | 전진 속도 [m/s] 및 회전 속도 [rad/s] 명령 범위 |
 | `arm_joint_order`, `leg_joint_order` | 학습 Policy의 관절 순서 |
 
-기본 자세 및 PD gain의 배열 순서는 `include/g1_23dof/types.hpp`의 `kJointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
+기본 자세 및 PD gain의 배열 순서는 `include/g1_23dof/types.hpp`의 `JointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
 
 > 설정을 바꾼 뒤에는 값을 직접 확인하고 MuJoCo로 검증한다.
 

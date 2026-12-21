@@ -18,7 +18,7 @@ int open_console(bool hardware) {
   fstat(STDOUT_FILENO, &output);
   const unsigned device = major(output.st_rdev);
   const bool pseudo_terminal =
-      S_ISCHR(output.st_mode) && device >= kFirstPseudoTerminal && device <= kLastPseudoTerminal;
+      S_ISCHR(output.st_mode) && device >= FirstPseudoTerminal && device <= LastPseudoTerminal;
   if (pseudo_terminal || S_ISFIFO(output.st_mode)) {
     const int console = open("/proc/self/fd/1", O_WRONLY | O_NONBLOCK | O_NOCTTY);
     if (console >= 0) return console;

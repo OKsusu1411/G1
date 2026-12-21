@@ -31,7 +31,7 @@ void Fsm::check_start(const FsmInput& input, bool after_release) const {
   // Before the release a LowCmd may come from the motion service itself (seen on the robot: about 1 kHz while mode "ai"
   // is active, also in zero torque). Whoever sends it, it must have stopped once the service is released.
   if (!motion_service_released(input)) refuse_start("motion service not confirmed released");
-  if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < kForeignQuietNs) refuse_start("another LowCmd publisher");
+  if (input.last_foreign_ns != 0 && input.now_ns - input.last_foreign_ns < ForeignQuietNs) refuse_start("another LowCmd publisher");
 }
 
 void Fsm::start(const FsmInput& input) {
@@ -100,7 +100,7 @@ void Fsm::react(const Fault& fault, std::int64_t now_ns) {
         exit_start_ns_ = now_ns;
         events_.push_back("exit requested: damping, then stop");
         go(Mode::Passive, "exit");
-      } else if (now_ns - exit_start_ns_ >= kExitDampingNs) {
+      } else if (now_ns - exit_start_ns_ >= ExitDampingNs) {
         events_.push_back("exit sequence complete; publishing stopped");
         mode_ = Mode::Terminated;
       }
@@ -123,13 +123,13 @@ std::string Fsm::state_problem(const FsmInput& input) const {
   if (robot.received_ns == 0) return "none received";
   // The gap finds an interruption that was already over when this cycle looked.
   const std::int64_t longest_silence = std::max(input.now_ns - robot.received_ns, robot.longest_gap_ns);
-  if (longest_silence > kStateTimeoutNs) return "no valid message for 20 ms";
+  if (longest_silence > StateTimeoutNs) return "no valid message for 20 ms";
   return "";
 }
 
 bool Fsm::motion_service_released(const FsmInput& input) const {
   if (!config_.hardware) return true;
-  return input.authority.released() && input.now_ns - input.authority.checked_ns <= kAuthorityMaxAgeNs;
+  return input.authority.released() && input.now_ns - input.authority.checked_ns <= AuthorityMaxAgeNs;
 }
 
 // ------------------------------------------------------------------------------------------------ operator's requests
@@ -170,10 +170,10 @@ std::vector<std::string> Fsm::take_events() { return std::exchange(events_, {});
 // ----------------------------------------------------------------------------------------------------------- command
 
 JointArray Fsm::fixstand_target(std::int64_t now_ns) const {
-  const double elapsed = static_cast<double>(now_ns - mode_start_ns_) / static_cast<double>(kFixStandDurationNs);
+  const double elapsed = static_cast<double>(now_ns - mode_start_ns_) / static_cast<double>(FixStandDurationNs);
   const double p = std::clamp(elapsed, 0.0, 1.0);  // 0 = pose at entry, 1 = default pose
   JointArray q_target{};
-  for (int i = 0; i < kJoints; ++i) {
+  for (int i = 0; i < Joints; ++i) {
     q_target[i] = static_cast<float>((1 - p) * fixstand_start_q_[i] + p * config_.default_joint_pos[i]);
   }
   return q_target;

@@ -35,7 +35,7 @@ int run() {
                 "It releases the robot's own motion controller: the robot goes limp.\n"
                 "If the start checks pass, it moves the joints to the default pose (FixStand) by itself after 2 s.\n"
                 "Type HARDWARE to go on: ",
-                config.network_interface.c_str(), g1::kHardwareDomain);
+                config.network_interface.c_str(), g1::HardwareDomain);
     std::fflush(stdout);
     if (!g1::operator_confirms_hardware(std::cin, isatty(STDIN_FILENO) != 0)) {
       std::printf("\ng1_ctrl: not confirmed at a terminal, nothing was started\n");
@@ -62,7 +62,7 @@ int run() {
   controller.start();
 
   // 5. Control until exit or loss of authority, beginning with FixStand (Passive if the robot lies, hardware mode).
-  std::printf("%s\n", g1::kGamepadHelp);
+  std::printf("%s\n", g1::GamepadHelp);
   std::fflush(stdout);
   controller.run();
 

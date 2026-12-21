@@ -76,9 +76,9 @@ int main(int argc, char** argv) {
   if (argc != 2) return 2;
   const std::string diagnostics = argv[1];
   open_simulation_network();
-  auto& state = *new unitree::robot::ChannelPublisher<LowStateMsg>(kLowStateTopic);
-  auto& other_program = *new unitree::robot::ChannelPublisher<LowCmdMsg>(kLowCmdTopic);
-  auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(kLowCmdTopic);
+  auto& state = *new unitree::robot::ChannelPublisher<LowStateMsg>(LowStateTopic);
+  auto& other_program = *new unitree::robot::ChannelPublisher<LowCmdMsg>(LowCmdTopic);
+  auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(LowCmdTopic);
   state.InitChannel();
   other_program.InitChannel();
   monitor.InitChannel([](const void*) { ++lowcmds; });
@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
   fault = 0;
   std::thread([&] {
     while (true) {
-      other_program.Write(position_command(kRobotModeMachine, {}, {}, {}));
+      other_program.Write(position_command(RobotModeMachine, {}, {}, {}));
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }).detach();

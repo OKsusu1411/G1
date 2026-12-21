@@ -49,8 +49,8 @@ T load_setting(const YAML::Node& file, const std::string& key) {
 inline std::vector<int> load_joint_order(const YAML::Node& file, const std::string& key) {
   std::vector<int> order;
   for (const auto& name : load_setting<std::vector<std::string>>(file, key)) {
-    const auto joint = std::find(kJointNames.begin(), kJointNames.end(), name);
-    order.push_back(static_cast<int>(joint - kJointNames.begin()));
+    const auto joint = std::find(JointNames.begin(), JointNames.end(), name);
+    order.push_back(static_cast<int>(joint - JointNames.begin()));
   }
   return order;
 }

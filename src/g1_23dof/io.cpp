@@ -19,7 +19,7 @@ void StateReader::start() {
 void StateReader::receive(const LowStateMsg& message) {
   RobotState state;
   // Outside the lock: the control loop must not wait for it. A rejected message is dropped; if no valid one follows,
-  // the control loop finds the gap (kStateTimeoutNs).
+  // the control loop finds the gap (StateTimeoutNs).
   if (decode(message, state) != Reject::None) return;
 
   const std::lock_guard<std::mutex> lock(mutex_);
@@ -51,7 +51,7 @@ struct MotorCmd {
 };
 struct LowCmd {
   std::uint8_t mode_pr, mode_machine;
-  MotorCmd motor[kMotorSlots];
+  MotorCmd motor[MotorSlots];
   std::uint32_t reserve[4];
   std::uint32_t crc;
 };
@@ -63,7 +63,7 @@ std::uint32_t message_crc(const LowCmdMsg& message) {
   std::memset(&cmd, 0, sizeof cmd);
   cmd.mode_pr = message.mode_pr();
   cmd.mode_machine = message.mode_machine();
-  for (std::size_t slot = 0; slot < kMotorSlots; ++slot) {
+  for (std::size_t slot = 0; slot < MotorSlots; ++slot) {
     const auto& from = message.motor_cmd()[slot];
     auto& to = cmd.motor[slot];
     to.mode = from.mode();
@@ -86,10 +86,10 @@ std::uint32_t message_crc(const LowCmdMsg& message) {
 // there. mode_machine and mode_pr say how the slots and the ankle angles are meant; the CRC covers all of it.
 LowCmdMsg position_command(std::uint8_t mode_machine, const JointArray& q_target, const JointArray& kp, const JointArray& kd) {
   LowCmdMsg message;  // all zero
-  message.mode_pr(kModePr);
+  message.mode_pr(ModePr);
   message.mode_machine(mode_machine);
-  for (int i = 0; i < kJoints; ++i) {
-    auto& motor = message.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
+  for (int i = 0; i < Joints; ++i) {
+    auto& motor = message.motor_cmd()[static_cast<std::size_t>(JointSlots[i])];
     motor.mode(1);
     motor.q(q_target[i]);
     motor.kp(kp[i]);
@@ -102,7 +102,7 @@ LowCmdMsg position_command(std::uint8_t mode_machine, const JointArray& q_target
 // The same motor law with kp = 0 and q = 0.
 LowCmdMsg passive_command(std::uint8_t mode_machine) {
   JointArray kd;
-  kd.fill(kPassiveKd);
+  kd.fill(PassiveKd);
   return position_command(mode_machine, {}, {}, kd);
 }
 
@@ -116,7 +116,7 @@ bool CommandPublisher::publish(const LowCmdMsg& message) {
     // Before the write, because the message can come back before Write returns. It stays also if Write reports a
     // failure: nobody knows whether the message has left.
     const std::lock_guard<std::mutex> lock(mutex_);
-    sent_[sent_count_++ % kRemembered] = message.crc();
+    sent_[sent_count_++ % Remembered] = message.crc();
   }
   return publisher_.Write(message);
 }
@@ -124,7 +124,7 @@ bool CommandPublisher::publish(const LowCmdMsg& message) {
 void CommandPublisher::receive(const LowCmdMsg& message) {
   const std::uint32_t crc = message_crc(message);
   const std::lock_guard<std::mutex> lock(mutex_);
-  const auto end = sent_.begin() + static_cast<std::ptrdiff_t>(std::min(sent_count_, kRemembered));
+  const auto end = sent_.begin() + static_cast<std::ptrdiff_t>(std::min(sent_count_, Remembered));
   const bool ours = crc == message.crc() && std::find(sent_.begin(), end, crc) != end;
   if (!ours) last_foreign_ns_ = now_ns();
 }

@@ -45,22 +45,22 @@ namespace g1 {
 
 using LowStateMsg = unitree_hg::msg::dds_::LowState_;
 
-inline constexpr const char* kLowStateTopic = "rt/lowstate";
-inline constexpr std::uint8_t kModePr = 0;  // ankles in pitch / roll coordinates; mode_machine is sent back as received
+inline constexpr const char* LowStateTopic = "rt/lowstate";
+inline constexpr std::uint8_t ModePr = 0;  // ankles in pitch / roll coordinates; mode_machine is sent back as received
 
 // DDS networks. Simulation is always domain 1 on the loopback interface; nothing can change that.
 inline void open_simulation_network() {
   unsetenv("CYCLONEDDS_URI");  // CycloneDDS would otherwise read extra settings from this variable
   unitree::robot::ChannelFactory::Instance()->Init(1, "lo");
 }
-inline constexpr int kHardwareDomain = 0;  // the robot
+inline constexpr int HardwareDomain = 0;  // the robot
 inline void open_hardware_network(const std::string& interface) {
   unsetenv("CYCLONEDDS_URI");
-  unitree::robot::ChannelFactory::Instance()->Init(kHardwareDomain, interface);
+  unitree::robot::ChannelFactory::Instance()->Init(HardwareDomain, interface);
 }
 
 // No valid LowState for longer than this is a fault. Reviewed safety value, like those in fsm.hpp.
-inline constexpr std::int64_t kStateTimeoutNs = 20'000'000;
+inline constexpr std::int64_t StateTimeoutNs = 20'000'000;
 
 // Ends the process without running destructors. The SDK has no way to wait for a running callback, so subscribers and
 // everything their callbacks use must live until the process is gone.
@@ -90,7 +90,7 @@ struct WireLowState {
   std::uint8_t mode_pr, mode_machine;
   std::uint32_t tick;
   WireImu imu;
-  WireMotorState motor[kMotorSlots];
+  WireMotorState motor[MotorSlots];
   std::uint8_t remote[40];
   std::uint32_t reserve[4];
   std::uint32_t crc;
@@ -127,7 +127,7 @@ inline std::uint32_t message_crc(const LowStateMsg& message) {
   detail::copy(wire.imu.acc, imu.accelerometer());
   detail::copy(wire.imu.rpy, imu.rpy());
   wire.imu.temperature = imu.temperature();
-  for (std::size_t slot = 0; slot < kMotorSlots; ++slot) {
+  for (std::size_t slot = 0; slot < MotorSlots; ++slot) {
     const auto& from = message.motor_state()[slot];
     auto& to = wire.motor[slot];
     to.mode = from.mode();
@@ -177,8 +177,8 @@ inline Reject decode(const LowStateMsg& message, RobotState& state) {
     if (!std::isfinite(value)) return Reject::NotFinite;
   }
 
-  for (int i = 0; i < kJoints; ++i) {
-    const auto& motor = message.motor_state()[static_cast<std::size_t>(kJointSlots[i])];
+  for (int i = 0; i < Joints; ++i) {
+    const auto& motor = message.motor_state()[static_cast<std::size_t>(JointSlots[i])];
     state.q[i] = motor.q();
     state.dq[i] = motor.dq();
   }
@@ -233,22 +233,22 @@ class StateReader {
   std::mutex mutex_;  // protects everything below except the subscriber
   StateSnapshot latest_;
 
-  unitree::robot::ChannelSubscriber<LowStateMsg> subscriber_{kLowStateTopic};
+  unitree::robot::ChannelSubscriber<LowStateMsg> subscriber_{LowStateTopic};
 };
 
 // --------------------------------------------------------------------------------------------------- sending side
 
 using LowCmdMsg = unitree_hg::msg::dds_::LowCmd_;
-inline constexpr const char* kLowCmdTopic = "rt/lowcmd";
+inline constexpr const char* LowCmdTopic = "rt/lowcmd";
 
 std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowState
 
 // Both command functions build a complete LowCmd: motor mode 1 (enabled) for the 23 joints, dq = 0 and tau = 0;
 // every other slot stays mode 0 with all values zero. `mode_machine` is the one the robot reports in LowState, sent back
-// unchanged as in the Unitree SDK (the G1 23-DoF reports 4); mode_pr is kModePr. CRC included. Sending is
+// unchanged as in the Unitree SDK (the G1 23-DoF reports 4); mode_pr is ModePr. CRC included. Sending is
 // CommandPublisher::publish.
 
-inline constexpr float kPassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
+inline constexpr float PassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
 
 // Damping only (kp = 0, so q has no effect): tau = -kd * dq_measured. It takes energy out of every motion, whatever the
 // pose is. It does not hold the robot up.
@@ -275,14 +275,14 @@ class CommandPublisher {
  private:
   // Our own messages come back through the subscription. They are recognised by the CRC of their content. 13 messages
   // are the last 0.13 s of sending.
-  static constexpr std::size_t kRemembered = 13;
+  static constexpr std::size_t Remembered = 13;
   mutable std::mutex mutex_;
-  std::array<std::uint32_t, kRemembered> sent_{};  // ring, `sent_count_ % kRemembered` is the oldest
+  std::array<std::uint32_t, Remembered> sent_{};  // ring, `sent_count_ % Remembered` is the oldest
   std::size_t sent_count_ = 0;
   std::int64_t last_foreign_ns_ = 0;
 
-  unitree::robot::ChannelPublisher<LowCmdMsg> publisher_{kLowCmdTopic};
-  unitree::robot::ChannelSubscriber<LowCmdMsg> subscriber_{kLowCmdTopic};
+  unitree::robot::ChannelPublisher<LowCmdMsg> publisher_{LowCmdTopic};
+  unitree::robot::ChannelSubscriber<LowCmdMsg> subscriber_{LowCmdTopic};
 };
 
 }  // namespace g1

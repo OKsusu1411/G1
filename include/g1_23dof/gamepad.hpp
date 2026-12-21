@@ -13,7 +13,7 @@
 
 namespace g1 {
 
-inline constexpr const char* kGamepadHelp =
+inline constexpr const char* GamepadHelp =
     "gamepad: L2 + Up FixStand | R1 + X RL | Select exit | L2 + F1 + B the robot's own emergency stop\n"
     "         left stick forward: vx | right stick left / right: wz";
 
@@ -44,7 +44,7 @@ bool exit_pressed(const Gamepad& pad);  // Select
 bool fixstand_requested(const Gamepad& pad, const Gamepad& previous);  // L2 + Up
 bool rl_requested(const Gamepad& pad, const Gamepad& previous);        // R1 + X
 
-inline constexpr float kDeadzone = 0.01F;  // of the full deflection; value of the Unitree examples
+inline constexpr float Deadzone = 0.01F;  // of the full deflection; value of the Unitree examples
 
 // The stick positions as velocity command: full deflection is the end of the training range, in between proportional.
 // Left stick forward = vx, right stick to the left = positive wz (turn left). vy is always 0.

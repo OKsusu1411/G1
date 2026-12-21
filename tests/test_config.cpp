@@ -12,10 +12,10 @@ namespace {
 
 using g1::Config;
 
-const std::string kFile = SOURCE_DIR "/config/g1_23dof.yaml";
+const std::string File = SOURCE_DIR "/config/g1_23dof.yaml";
 
 // Loads the file with one text replaced (`text`: instead of the file).
-Config with(const std::string& from, const std::string& to, const std::string& text = read_file(kFile)) {
+Config with(const std::string& from, const std::string& to, const std::string& text = read_file(File)) {
   const std::string path = write_file("g1_test_config.yaml", replaced(text, from, to));
   struct Remove {
     const std::string& path;
@@ -27,14 +27,14 @@ Config with(const std::string& from, const std::string& to, const std::string& t
 }  // namespace
 
 int main() {
-  const Config config = g1::load_config(kFile);
+  const Config config = g1::load_config(File);
   CHECK(config.control_frequency_hz == 100);
   CHECK(config.joint_stiffness[0] == 99.09842681884766F);  // machine type 10; type 4 would be 40.179
   CHECK(config.arm_joint_order.front() == 12);  // waist yaw comes first in the arm agent
   CHECK(config.leg_joint_order[0] == 0 && config.leg_joint_order[1] == 6);  // left, right alternate
 
   // ---- The file says what it seems to say: YAML would silently ignore a second document and a repeated key
-  const auto documents = YAML::LoadAllFromFile(kFile);
+  const auto documents = YAML::LoadAllFromFile(File);
   CHECK(documents.size() == 1);
   std::set<std::string> keys;
   for (const auto& setting : documents[0]) CHECK(keys.insert(setting.first.as<std::string>()).second);
@@ -45,7 +45,7 @@ int main() {
     CHECK_REFUSED(with("\nmode: sim ", "\nmode: " + wrong + " "), "config: mode");
   }
   // The robot's interface may stay in the file (simulation ignores it); without one, mode hw is refused.
-  const std::string file = read_file(kFile);
+  const std::string file = read_file(File);
   const std::string no_interface =
       config.network_interface.empty()
           ? file

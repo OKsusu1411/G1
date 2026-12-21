@@ -7,17 +7,17 @@
 #include "g1_23dof/gamepad.hpp"
 #include "g1_23dof/io.hpp"
 
-inline constexpr std::uint8_t kRobotModeMachine = 4;  // what the G1 23-DoF reports
+inline constexpr std::uint8_t RobotModeMachine = 4;  // what the G1 23-DoF reports
 
 inline void seal(g1::LowStateMsg& message) { message.crc(g1::message_crc(message)); }
 
 inline g1::LowStateMsg robot_message(std::uint32_t tick, const g1::JointArray& q = {}) {
   g1::LowStateMsg message;
-  message.mode_machine(kRobotModeMachine);
+  message.mode_machine(RobotModeMachine);
   message.tick(tick);
   message.imu_state().quaternion() = {1, 0, 0, 0};
-  for (int i = 0; i < g1::kJoints; ++i) {
-    auto& motor = message.motor_state()[static_cast<std::size_t>(g1::kJointSlots[i])];
+  for (int i = 0; i < g1::Joints; ++i) {
+    auto& motor = message.motor_state()[static_cast<std::size_t>(g1::JointSlots[i])];
     motor.mode(1);
     motor.q(q[i]);
   }

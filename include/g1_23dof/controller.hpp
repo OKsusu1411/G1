@@ -16,7 +16,7 @@
 
 namespace g1 {
 
-inline constexpr unsigned kFirstPseudoTerminal = 136, kLastPseudoTerminal = 143;  // Linux device numbers of /dev/pts/*
+inline constexpr unsigned FirstPseudoTerminal = 136, LastPseudoTerminal = 143;  // Linux device numbers of /dev/pts/*
 
 // Descriptor for the messages of the control loop. A pseudo terminal (window, SSH, tmux) or a pipe is opened a second
 // time without blocking, so that a write never waits. (O_NONBLOCK on standard output itself would also change it for

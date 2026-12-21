@@ -192,7 +192,7 @@ FakeMotionService& start_motion_service() {
   auto& service = *new FakeMotionService;
   service.Init();
   service.Start(false);
-  auto& lowcmd = *new unitree::robot::ChannelPublisher<LowCmdMsg>(kLowCmdTopic);
+  auto& lowcmd = *new unitree::robot::ChannelPublisher<LowCmdMsg>(LowCmdTopic);
   lowcmd.InitChannel();
   std::thread([&service, &lowcmd] {
     while (true) {
@@ -206,7 +206,7 @@ FakeMotionService& start_motion_service() {
 // Another program that commands the motors, at 1 kHz while `on`.
 std::atomic<bool>& start_other_program() {
   auto& on = *new std::atomic<bool>{false};
-  auto& lowcmd = *new unitree::robot::ChannelPublisher<LowCmdMsg>(kLowCmdTopic);
+  auto& lowcmd = *new unitree::robot::ChannelPublisher<LowCmdMsg>(LowCmdTopic);
   lowcmd.InitChannel();
   std::thread([&on, &lowcmd] {
     while (true) {
@@ -285,7 +285,7 @@ void release() {
   CHECK(quiet_ns(observer) < 100'000'000);  // seen as foreign
   CHECK(release_motion_service(never) == "ai");
   std::this_thread::sleep_for(std::chrono::seconds(2));
-  CHECK(quiet_ns(observer) >= kForeignQuietNs);
+  CHECK(quiet_ns(observer) >= ForeignQuietNs);
 
   // Another program sends as well: after the release its LowCmd goes on, so the start check after it refuses
   auto& other_program = start_other_program();
@@ -294,7 +294,7 @@ void release() {
   other_program = true;
   CHECK(release_motion_service(never) == "ai");
   std::this_thread::sleep_for(std::chrono::seconds(2));
-  CHECK(quiet_ns(observer) < kForeignQuietNs);
+  CHECK(quiet_ns(observer) < ForeignQuietNs);
   other_program = false;
 
   // Two modes on top of each other: two releases
@@ -302,13 +302,13 @@ void release() {
   CHECK(release_motion_service(never) == "ai");
   CHECK(service.releases() == 2);
 
-  // The service does not let go: refused after kServiceAttempts, no more
+  // The service does not let go: refused after ServiceAttempts, no more
   const auto refused_start = std::chrono::steady_clock::now();
   service.set({"ai"}, false, std::chrono::milliseconds(0));
   CHECK_REFUSED(release_motion_service(never), "motion service still active (ai) after 3 releases; nothing was sent");
-  CHECK(service.releases() == kServiceAttempts);
+  CHECK(service.releases() == ServiceAttempts);
   const double refused_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - refused_start).count();
-  CHECK(refused_s >= kServiceAttempts * kServiceWaitS - 0.1 && refused_s < kServiceAttempts * (kServiceWaitS + 1));
+  CHECK(refused_s >= ServiceAttempts * ServiceWaitS - 0.1 && refused_s < ServiceAttempts * (ServiceWaitS + 1));
 
   // After the release the monitor sees "released"; an operator who activates the motion service again is seen within
   // 1 s, and the program does not release it a second time
@@ -328,7 +328,7 @@ void release() {
 void give_back() {
   using std::chrono::milliseconds;
   using Answer = FakeMotionService::Answer;
-  const std::vector<int> damp{kDampFsmId};
+  const std::vector<int> damp{DampFsmId};
   const auto no_rival = [] { return false; };
 
   // No motion service at all: fails, nothing selected
@@ -366,12 +366,12 @@ void give_back() {
   CHECK_REFUSED(return_motion_service("ai", no_rival), "SelectMode(ai) returned 0, but CheckMode reports ''");
   CHECK(service.selected() == std::vector<std::string>{"ai"} && loco.requested().empty());
 
-  // Damp does not take effect: fails after kServiceAttempts Damp, nothing else requested
+  // Damp does not take effect: fails after ServiceAttempts Damp, nothing else requested
   service.set({}, true, milliseconds(0));
   loco.set(500, false);
   CHECK_REFUSED(return_motion_service("ai", no_rival), "motion service ai is active, but damping is not confirmed after 3 Damp");
   CHECK(service.selected() == std::vector<std::string>{"ai"} &&
-        loco.requested() == std::vector<int>(kServiceAttempts, kDampFsmId));
+        loco.requested() == std::vector<int>(ServiceAttempts, DampFsmId));
 
   // A foreign LowCmd before the selection: nothing selected
   service.set({}, true, milliseconds(0));

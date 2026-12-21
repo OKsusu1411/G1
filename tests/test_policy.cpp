@@ -31,12 +31,12 @@ void check_policy(const Config& config) {
   }
 
   // ---- Action -> target: each action moves its own joint only, also far beyond the joint limits (no clamp)
-  for (int entry = 0; entry < kJoints; ++entry) {
+  for (int entry = 0; entry < Joints; ++entry) {
     Action action{};
     action[entry] = 20;
     const JointArray target = action_to_target(config, action);
     const int joint = entry < 11 ? config.arm_joint_order[entry] : config.leg_joint_order[entry - 11];
-    for (int i = 0; i < kJoints; ++i) CHECK_NEAR(target[i], config.default_joint_pos[i] + (i == joint ? 10 : 0), 1e-6);
+    for (int i = 0; i < Joints; ++i) CHECK_NEAR(target[i], config.default_joint_pos[i] + (i == joint ? 10 : 0), 1e-6);
   }
 
   // ---- Failures of the inference reach the caller

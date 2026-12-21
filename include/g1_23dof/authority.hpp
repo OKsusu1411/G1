@@ -17,7 +17,7 @@
 
 namespace g1 {
 
-inline constexpr std::int64_t kAuthorityMaxAgeNs = 1'000'000'000;  // an older answer does not count. Reviewed value
+inline constexpr std::int64_t AuthorityMaxAgeNs = 1'000'000'000;  // an older answer does not count. Reviewed value
 
 struct AuthorityStatus {
   std::int64_t checked_ns = 0;  // time of the last answer or failure; 0 = never asked
@@ -27,13 +27,13 @@ struct AuthorityStatus {
   bool released() const { return answered && active_mode.empty(); }
 };
 
-inline constexpr int kServiceAttempts = 3;    // ReleaseMode and Damp at most this often (Unitree examples: no limit)
-inline constexpr double kServiceWaitS = 5.0;  // after each call: time for the service to show the change
-inline constexpr int kDampFsmId = 1;          // the locomotion service's damping state: Damp(), the remote's L2 + B
-inline constexpr std::chrono::milliseconds kPoll(100);  // return_motion_service(): interval of the questions
+inline constexpr int ServiceAttempts = 3;    // ReleaseMode and Damp at most this often (Unitree examples: no limit)
+inline constexpr double ServiceWaitS = 5.0;  // after each call: time for the service to show the change
+inline constexpr int DampFsmId = 1;          // the locomotion service's damping state: Damp(), the remote's L2 + B
+inline constexpr std::chrono::milliseconds Poll(100);  // return_motion_service(): interval of the questions
 
-// Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most kServiceAttempts
-// times. After each ReleaseMode, CheckMode every 0.5 s until kServiceWaitS have passed; the last answer can come up to
+// Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most ServiceAttempts
+// times. After each ReleaseMode, CheckMode every 0.5 s until ServiceWaitS have passed; the last answer can come up to
 // 1 s later (one pause and one question). Only CheckMode decides, not the return code of ReleaseMode. Returns the name
 // of the released mode, empty if none was active. Throws, with nothing sent, if the service does not answer, is still
 // active, or `abort_requested` (asked before each ReleaseMode and while waiting) becomes true. The robot goes limp when
@@ -41,8 +41,8 @@ inline constexpr std::chrono::milliseconds kPoll(100);  // return_motion_service
 std::string release_motion_service(const std::function<bool()>& abort_requested);
 
 // Gives the motors back after the last LowCmd: SelectMode(`mode`), the mode released at the start, confirmed by
-// CheckMode; then at once Damp(), confirmed by GetFsmId == kDampFsmId while CheckMode still reports `mode`, at most
-// kServiceAttempts times; answers are polled every 0.1 s. The robot is put into damping and never into the walking
+// CheckMode; then at once Damp(), confirmed by GetFsmId == DampFsmId while CheckMode still reports `mode`, at most
+// ServiceAttempts times; answers are polled every 0.1 s. The robot is put into damping and never into the walking
 // state it had before. Returns what happened, for the log. Throws with the reason if a step is not confirmed, a mode is
 // already active (it is left as it is), the active mode changes, or `rival_appeared` (a foreign LowCmd) is true right
 // before the selection; afterwards the service may send LowCmd itself. Then nothing else is selected and the operator

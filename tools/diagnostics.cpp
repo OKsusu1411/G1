@@ -65,8 +65,8 @@ void report(const g1::AuthorityStatus& service, bool hardware, double seconds) {
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
   if (received == 0) return;
 
-  line(verdict(newest.mode_pr() == g1::kModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
-       int{newest.mode_pr()}, int{g1::kModePr});
+  line(verdict(newest.mode_pr() == g1::ModePr), "ankle mode", "mode_pr %d, expected %d (pitch / roll)",
+       int{newest.mode_pr()}, int{g1::ModePr});
   line(verdict(rejected == 0), "validity", "%llu valid, %llu rejected%s%s",
        static_cast<unsigned long long>(received - rejected), static_cast<unsigned long long>(rejected), rejected > 0 ? ", last reason: " : "",
        rejected > 0 ? g1::to_string(last_reject) : "");
@@ -78,14 +78,14 @@ void report(const g1::AuthorityStatus& service, bool hardware, double seconds) {
        int{robot.mode_machine});
 
   const std::int64_t gap_ns = std::max(robot.longest_gap_ns, g1::now_ns() - robot.received_ns);
-  line(verdict(gap_ns <= g1::kStateTimeoutNs), "freshness", "longest time without a valid message %.1f ms",
+  line(verdict(gap_ns <= g1::StateTimeoutNs), "freshness", "longest time without a valid message %.1f ms",
        static_cast<double>(gap_ns) * 1e-6);
 
   int enabled = 0, hottest = 0, unused_active = 0;
-  for (int slot = 0; slot < g1::kMotorSlots; ++slot) {
+  for (int slot = 0; slot < g1::MotorSlots; ++slot) {
     const auto& motor = newest_valid.motor_state()[static_cast<std::size_t>(slot)];
-    const auto joint = std::find(g1::kJointSlots.begin(), g1::kJointSlots.end(), slot);
-    if (joint == g1::kJointSlots.end()) {
+    const auto joint = std::find(g1::JointSlots.begin(), g1::JointSlots.end(), slot);
+    if (joint == g1::JointSlots.end()) {
       unused_active += motor.mode() != 0 ? 1 : 0;
     } else {
       enabled += motor.mode() == 1 ? 1 : 0;
@@ -93,17 +93,17 @@ void report(const g1::AuthorityStatus& service, bool hardware, double seconds) {
   }
   // Information only: whether the motors report mode 1 before the first command of a program is not known.
   line("info", "motor slots", "%d of %d joints report mode 1, %d slots without a motor report a mode", enabled,
-       g1::kJoints, unused_active);
+       g1::Joints, unused_active);
   const auto motor_of = [](int joint) {
-    return newest_valid.motor_state()[static_cast<std::size_t>(g1::kJointSlots[joint])];
+    return newest_valid.motor_state()[static_cast<std::size_t>(g1::JointSlots[joint])];
   };
   const auto winding_temperature = [&](int joint) { return int{motor_of(joint).temperature()[1]}; };
-  for (int i = 0; i < g1::kJoints; ++i) {
+  for (int i = 0; i < g1::Joints; ++i) {
     const auto error = motor_of(i).motorstate();  // 0 = no error
-    if (error != 0) line(verdict(false), "motor status", "%s: 0x%x", g1::kJointNames[i], error);
+    if (error != 0) line(verdict(false), "motor status", "%s: 0x%x", g1::JointNames[i], error);
     if (winding_temperature(i) > winding_temperature(hottest)) hottest = i;
   }
-  line("info", "temperature", "hottest winding: %s, %d deg C", g1::kJointNames[hottest], winding_temperature(hottest));
+  line("info", "temperature", "hottest winding: %s, %d deg C", g1::JointNames[hottest], winding_temperature(hottest));
 
   const auto gravity = g1::projected_gravity(robot.state.quaternion);
   line("info", "pelvis IMU", "tilt %.3f rad, gravity in the pelvis frame (%.2f, %.2f, %.2f), gyro (%.2f, %.2f, %.2f) rad/s",
@@ -129,14 +129,14 @@ void report(const g1::AuthorityStatus& service, bool hardware, double seconds) {
        packet.c_str());
 
   // Positions, so that a person can compare them with the robot: zero offsets and signs cannot be checked by software.
-  for (int i = 0; i < g1::kJoints; ++i) {
-    line("info", "joint", "slot %2d %-27s q %7.3f rad, dq %7.3f rad/s", g1::kJointSlots[i], g1::kJointNames[i],
+  for (int i = 0; i < g1::Joints; ++i) {
+    line("info", "joint", "slot %2d %-27s q %7.3f rad, dq %7.3f rad/s", g1::JointSlots[i], g1::JointNames[i],
          robot.state.q[i], robot.state.dq[i]);
   }
 
   // While the motion service is active, LowCmd may be its own (seen on the robot: about 1 kHz with mode "ai"). Who sends
   // it cannot be seen here; g1_ctrl starts only if every LowCmd has stopped after the release.
-  const bool service_active = hardware && service.answered && g1::now_ns() - service.checked_ns <= g1::kAuthorityMaxAgeNs &&
+  const bool service_active = hardware && service.answered && g1::now_ns() - service.checked_ns <= g1::AuthorityMaxAgeNs &&
                               !service.active_mode.empty();
   if (commands > 0 && service_active) {
     line("info", "LowCmd", "%llu messages; the motion service is active now (it may send them; they must stop after the "
@@ -147,7 +147,7 @@ void report(const g1::AuthorityStatus& service, bool hardware, double seconds) {
   }
   if (!hardware) {
     line("info", "motion service", "not asked in simulation");
-  } else if (!service.answered || g1::now_ns() - service.checked_ns > g1::kAuthorityMaxAgeNs) {
+  } else if (!service.answered || g1::now_ns() - service.checked_ns > g1::AuthorityMaxAgeNs) {
     line(verdict(false), "motion service", "no answer");
   } else if (!service.active_mode.empty()) {  // expected before g1_ctrl: it releases the service after HARDWARE
     line("info", "motion service", "active mode: %s (g1_ctrl releases it)", service.active_mode.c_str());
@@ -167,10 +167,10 @@ int run(const std::string& network, int seconds) {
   // Two LowState subscriptions, as in 253b6e3: `state_reader`, in place of StateReader and started first, keeps the
   // newest valid sample and the longest gap; `raw`, started after the motion service monitor, counts. Each covers the
   // same time as before.
-  auto& state_reader = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
+  auto& state_reader = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::LowStateTopic);
   auto& service = *new g1::MotionServiceMonitor;
   auto& torso_imu = *new unitree::robot::ChannelSubscriber<ImuMsg>("rt/secondary_imu");
-  auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
+  auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::LowStateTopic);
   auto& lowcmd = *new unitree::robot::ChannelSubscriber<unitree_hg::msg::dds_::LowCmd_>("rt/lowcmd");
   state_reader.InitChannel([](const void* message) {  // what StateReader::receive did
     const auto& arrived = *static_cast<const g1::LowStateMsg*>(message);

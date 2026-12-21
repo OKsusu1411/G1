@@ -29,9 +29,9 @@ void wait_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)
 struct Received {
   std::int64_t time_ns;
   LowCmdMsg message;
-  bool policy() const { return message.motor_cmd()[kLeftElbow].q() > 5; }
+  bool policy() const { return message.motor_cmd()[LeftElbow].q() > 5; }
   bool damping() const { return message.motor_cmd()[0].kp() == 0 && message.motor_cmd()[0].kd() == 3; }
-  static constexpr std::size_t kLeftElbow = 18;
+  static constexpr std::size_t LeftElbow = 18;
 };
 
 // Everything here has callbacks of the SDK: never destroyed.
@@ -42,7 +42,7 @@ struct World {
   std::atomic<bool> robot_on{true}, corrupt{false};  // corrupt: every message with a wrong CRC
   std::atomic<bool> mixed{false};  // a message with a wrong CRC 1 ms after every valid one
   std::atomic<float> joint_q{0.2F};  // every joint of the fake robot [rad]
-  std::atomic<std::uint8_t> mode_machine{kRobotModeMachine};  // what the fake robot reports
+  std::atomic<std::uint8_t> mode_machine{RobotModeMachine};  // what the fake robot reports
   std::atomic<int> inference_ms{0}, inferences{0};
   std::atomic<bool> inference_fault{false};  // the inference throws
   std::atomic<std::int64_t> first_fault_ns{0};  // start of the first failing inference; 0 = none yet
@@ -51,9 +51,9 @@ struct World {
   std::atomic<int> episode_starts{0};  // observations as after a reset: empty history
   OnnxRunner* onnx = nullptr;          // timing: the real policy instead of the test's function
   std::vector<std::pair<std::int64_t, double>> inferences_ms;  // timing: start [ns] and duration of each inference
-  unitree::robot::ChannelPublisher<LowStateMsg> state{kLowStateTopic};
-  unitree::robot::ChannelPublisher<LowCmdMsg> foreign{kLowCmdTopic};
-  unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{kLowCmdTopic};
+  unitree::robot::ChannelPublisher<LowStateMsg> state{LowStateTopic};
+  unitree::robot::ChannelPublisher<LowCmdMsg> foreign{LowCmdTopic};
+  unitree::robot::ChannelSubscriber<LowCmdMsg> monitor{LowCmdTopic};
   Config config = load_config(SOURCE_DIR "/config/g1_23dof.yaml");
   std::atomic<Controller*> controller{nullptr};  // the newest one; a test also uses it from a second thread
   std::thread robot, loop;
@@ -193,8 +193,8 @@ void normal(World& world) {
   // Without any button: FixStand from the newest pose (main() changed it from 0.2 to -0.1 rad during the start checks),
   // training gains
   const LowCmdMsg first = world.since(0).front().message;
-  for (int i = 0; i < kJoints; ++i) {
-    const auto& motor = first.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
+  for (int i = 0; i < Joints; ++i) {
+    const auto& motor = first.motor_cmd()[static_cast<std::size_t>(JointSlots[i])];
     CHECK(std::fabs(motor.q() + 0.1F) <= 0.02F && motor.kp() == world.config.joint_stiffness[i] &&
           motor.kd() == world.config.joint_damping[i]);
   }
@@ -205,8 +205,8 @@ void normal(World& world) {
   CHECK(world.inferences == 0 && !world.last().policy());  // never RL by itself
   const LowCmdMsg stand = world.last().message;  // FixStand at the default pose after 3 s
   CHECK(stand.crc() == message_crc(stand));
-  for (int i = 0; i < kJoints; ++i) {
-    const auto& motor = stand.motor_cmd()[static_cast<std::size_t>(kJointSlots[i])];
+  for (int i = 0; i < Joints; ++i) {
+    const auto& motor = stand.motor_cmd()[static_cast<std::size_t>(JointSlots[i])];
     CHECK(motor.q() == world.config.default_joint_pos[i] && motor.kp() == world.config.joint_stiffness[i] &&
           motor.kd() == world.config.joint_damping[i]);
   }
@@ -217,8 +217,8 @@ void normal(World& world) {
   CHECK_NEAR(world.inferences, 120, 4);  // one inference per cycle
 
   const LowCmdMsg command = world.last().message;
-  CHECK(command.crc() == message_crc(command) && command.mode_machine() == kRobotModeMachine);  // the robot's, back
-  CHECK_NEAR(command.motor_cmd()[Received::kLeftElbow].q(), world.config.default_joint_pos[16] + 10, 1e-5);
+  CHECK(command.crc() == message_crc(command) && command.mode_machine() == RobotModeMachine);  // the robot's, back
+  CHECK_NEAR(command.motor_cmd()[Received::LeftElbow].q(), world.config.default_joint_pos[16] + 10, 1e-5);
   CHECK_NEAR(command.motor_cmd()[25].q(), world.config.default_joint_pos[21], 1e-6);  // right elbow
   CHECK(command.motor_cmd()[0].kp() == world.config.joint_stiffness[0]);
 
@@ -233,7 +233,7 @@ void normal(World& world) {
   world.expect_damping();
   world.inference_fault = false;
   CHECK(world.last().message.mode_machine() == 9);
-  world.mode_machine = kRobotModeMachine;
+  world.mode_machine = RobotModeMachine;
   CHECK(world.episode_starts == 1);
   world.to_rl();  // a second episode works, and starts with a reset
   CHECK(world.episode_starts == 2);
@@ -283,7 +283,7 @@ void start_checks(World& world) {
   std::atomic<bool> sending{true};
   std::thread foreign([&] {
     while (sending) {
-      world.foreign.Write(position_command(kRobotModeMachine, {}, {}, {}));  // not a command the controller sends itself
+      world.foreign.Write(position_command(RobotModeMachine, {}, {}, {}));  // not a command the controller sends itself
       wait_ms(50);
     }
   });
@@ -379,7 +379,7 @@ void state_faults(World& world) {
 void foreign_command(World& world) {
   world.to_rl();
   const std::int64_t sent = now_ns();
-  world.foreign.Write(position_command(kRobotModeMachine, {}, {}, {}));
+  world.foreign.Write(position_command(RobotModeMachine, {}, {}, {}));
   wait_ms(300);
   CHECK(world.loop_ended && world.controller.load()->lost_authority());
   CHECK(world.last().time_ns - sent < 15'000'000);  // silent within a cycle
@@ -406,7 +406,7 @@ void print(const char* what, const Stats& s) {
 }
 
 void timing(World& world) {
-  constexpr std::int64_t kSettleNs = 500'000'000;
+  constexpr std::int64_t SettleNs = 500'000'000;
   const std::int64_t fixstand_start = now_ns();
   wait_ms(10000);
   world.press({Button::R1, Button::X});
@@ -429,11 +429,11 @@ void timing(World& world) {
     const std::lock_guard<std::mutex> lock(world.mutex);
     if (!world.inferences_ms.empty()) first_inference = world.inferences_ms.front().second;
     for (const auto& [start, ms] : world.inferences_ms) {
-      if (start >= rl_start + kSettleNs && start < rl_end) inference.push_back(ms);
+      if (start >= rl_start + SettleNs && start < rl_end) inference.push_back(ms);
     }
   }
-  const Stats fixstand = stats(intervals(fixstand_start + kSettleNs, rl_start));
-  const Stats rl = stats(intervals(rl_start + kSettleNs, rl_end));
+  const Stats fixstand = stats(intervals(fixstand_start + SettleNs, rl_start));
+  const Stats rl = stats(intervals(rl_start + SettleNs, rl_end));
   std::printf("LowCmd intervals at the fake robot (loopback, not the robot's network; limit p99 11 ms):\n");
   print("  FixStand", fixstand);
   print("  RL", rl);

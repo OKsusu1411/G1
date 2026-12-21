@@ -34,7 +34,7 @@ bool rl_requested(const Gamepad& pad, const Gamepad& previous) {
 
 // `deflection` -1 .. 1 to range[0] .. 0 .. range[1]. With a range that begins at 0, a stick pulled back gives 0.
 static float scale_to_range(float deflection, const std::array<double, 2>& range) {
-  if (!std::isfinite(deflection) || std::fabs(deflection) < kDeadzone) return 0;
+  if (!std::isfinite(deflection) || std::fabs(deflection) < Deadzone) return 0;
   const double limited = std::clamp(static_cast<double>(deflection), -1.0, 1.0);
   return static_cast<float>(limited > 0 ? limited * range[1] : -limited * range[0]);
 }

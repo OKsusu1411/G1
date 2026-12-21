@@ -18,11 +18,11 @@
 
 namespace g1 {
 
-inline constexpr const char* kInputName = "observations";  // tensor names in the ONNX file
-inline constexpr const char* kOutputName = "actions";
+inline constexpr const char* InputName = "observations";  // tensor names in the ONNX file
+inline constexpr const char* OutputName = "actions";
 
 // Raw network output in policy order: 11 arm-agent values, then 12 leg-agent values (arm_joint_order, leg_joint_order).
-using Action = std::array<float, kJoints>;
+using Action = std::array<float, Joints>;
 
 // Observation = [ arm agent | leg agent ] = [ 264 | 282 ].
 // Each agent: current frame, then the 5 previous frames, oldest first. One frame with n joints (arm 11, leg 12):

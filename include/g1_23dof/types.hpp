@@ -1,4 +1,4 @@
-// Data shared by all modules. Everything here is in joint space: 23 joints in the order of kJointNames.
+// Data shared by all modules. Everything here is in joint space: 23 joints in the order of JointNames.
 // SDK motor slots exist only in io.hpp, io.cpp and tools/diagnostics.cpp.
 // Pelvis frame: x forward, y left, z up. Signs and zero positions of the joints are those of the SDK.
 #ifndef G1_TYPES_HPP
@@ -11,12 +11,12 @@
 
 namespace g1 {
 
-inline constexpr int kJoints = 23;      // actuated joints of the G1 23-DoF
-inline constexpr int kMotorSlots = 35;  // motor entries of an HG LowState / LowCmd message
+inline constexpr int Joints = 23;      // actuated joints of the G1 23-DoF
+inline constexpr int MotorSlots = 35;  // motor entries of an HG LowState / LowCmd message
 
 // SDK motor slot of every joint: left leg, right leg, waist yaw, left arm, right arm. Compiled in, so that no edit of
 // the configuration file can send the command of one joint to another motor.
-inline constexpr std::array<int, kJoints> kJointSlots = {
+inline constexpr std::array<int, Joints> JointSlots = {
     0,  1,  2,  3,  4,  5,   // left hip pitch, roll, yaw, knee, ankle pitch, ankle roll
     6,  7,  8,  9,  10, 11,  // right leg, same order
     12,                      // waist yaw
@@ -25,7 +25,7 @@ inline constexpr std::array<int, kJoints> kJointSlots = {
 };
 
 // Names of the joints in the same order. The arrays of the configuration file have this order too.
-inline constexpr std::array<const char*, kJoints> kJointNames = {
+inline constexpr std::array<const char*, Joints> JointNames = {
     "left_hip_pitch_joint",  "left_hip_roll_joint",  "left_hip_yaw_joint",
     "left_knee_joint",       "left_ankle_pitch_joint",  "left_ankle_roll_joint",
     "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
@@ -37,7 +37,7 @@ inline constexpr std::array<const char*, kJoints> kJointNames = {
     "right_elbow_joint",          "right_wrist_roll_joint",
 };
 
-using JointArray = std::array<float, kJoints>;
+using JointArray = std::array<float, Joints>;
 
 // Monotonic time in nanoseconds (std::chrono::steady_clock).
 inline std::int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }

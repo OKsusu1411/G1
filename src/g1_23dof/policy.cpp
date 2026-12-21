@@ -8,7 +8,7 @@ namespace g1 {
 namespace {
 
 // Both agents: current frame and history, each with 11 common entries and q, dq, previous action of every joint.
-int observation_size(const Config& config) { return (1 + config.history_length) * (2 * 11 + 3 * kJoints); }
+int observation_size(const Config& config) { return (1 + config.history_length) * (2 * 11 + 3 * Joints); }
 
 }  // namespace
 
@@ -84,18 +84,18 @@ OnnxRunner::OnnxRunner(const Config& config) {
 Action OnnxRunner::run(const std::vector<float>& observation) {
   Action action{};
   const std::array<std::int64_t, 2> input_shape = {1, static_cast<std::int64_t>(observation.size())};
-  const std::array<std::int64_t, 2> output_shape = {1, kJoints};
+  const std::array<std::int64_t, 2> output_shape = {1, Joints};
   // ONNX Runtime does not write to inputs; its C++ interface only lacks the const version.
   const Ort::Value input = Ort::Value::CreateTensor<float>(memory_, const_cast<float*>(observation.data()),
                                                            observation.size(), input_shape.data(), 2);
   Ort::Value output = Ort::Value::CreateTensor<float>(memory_, action.data(), action.size(), output_shape.data(), 2);
-  session_.Run(Ort::RunOptions{nullptr}, &kInputName, &input, 1, &kOutputName, &output, 1);
+  session_.Run(Ort::RunOptions{nullptr}, &InputName, &input, 1, &OutputName, &output, 1);
   return action;
 }
 
 // ---------------------------------------------------------------------------------------------------------- Policy
 
-// The policy lists its joints by agent, with left and right alternating; the robot side uses kJointNames order.
+// The policy lists its joints by agent, with left and right alternating; the robot side uses JointNames order.
 JointArray action_to_target(const Config& config, const Action& action) {
   JointArray q_target{};
   const auto scale = static_cast<float>(config.action_scale);
