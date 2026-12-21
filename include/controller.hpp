@@ -8,7 +8,6 @@
 #include <string>
 
 #include "authority.hpp"
-#include "command_publisher.hpp"
 #include "config.hpp"
 #include "fsm.hpp"
 #include "gamepad.hpp"

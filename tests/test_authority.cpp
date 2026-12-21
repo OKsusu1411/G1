@@ -20,7 +20,6 @@
 
 #include "authority.hpp"
 #include "check.hpp"
-#include "command_publisher.hpp"
 #include "fsm.hpp"
 #include "io.hpp"
 

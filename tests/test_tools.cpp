@@ -8,7 +8,7 @@
 #include <thread>
 
 #include "check.hpp"
-#include "command_publisher.hpp"
+#include "io.hpp"
 #include "robot_message.hpp"
 
 using namespace g1;

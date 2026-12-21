@@ -4,7 +4,6 @@
 #include <thread>
 
 #include "check.hpp"
-#include "command_publisher.hpp"
 #include "gamepad.hpp"
 #include "io.hpp"
 #include "robot_message.hpp"
@@ -148,7 +147,7 @@ int main() {
 
   // ---- Own commands are recognised, foreign ones are not
   open_simulation_network();
-  auto& publisher = *new CommandPublisher;  // never destroyed, see command_publisher.hpp
+  auto& publisher = *new CommandPublisher;  // never destroyed, see io.hpp
   publisher.start();
   auto& monitor = *new unitree::robot::ChannelSubscriber<LowCmdMsg>(kLowCmdTopic);
   static std::atomic<float> newest{0};

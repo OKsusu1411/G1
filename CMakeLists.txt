@@ -57,11 +57,17 @@ target_link_libraries(onnxruntime INTERFACE "${ONNXRUNTIME_ROOT}/lib/libonnxrunt
 add_link_options("LINKER:--disable-new-dtags")
 
 # -------------------------------------------------------------------------------------------------------- Programs
+# io.cpp is compiled twice: its receiving side into g1_base, its sending side (G1_IO_TRANSMIT) into g1_io_transmit,
+# which only g1_control contains. The two sides never share an object file.
 add_library(g1_base STATIC src/io.cpp src/gamepad.cpp src/authority.cpp)  # receives; authority.cpp also releases
 target_include_directories(g1_base PUBLIC include)
 target_link_libraries(g1_base PUBLIC unitree_sdk)
 
-add_library(g1_control STATIC src/command_publisher.cpp src/controller.cpp src/fsm.cpp src/policy.cpp)
+add_library(g1_io_transmit OBJECT src/io.cpp)  # sends LowCmd
+target_compile_definitions(g1_io_transmit PRIVATE G1_IO_TRANSMIT)
+target_link_libraries(g1_io_transmit PRIVATE g1_base)  # include directories and the SDK
+
+add_library(g1_control STATIC $<TARGET_OBJECTS:g1_io_transmit> src/controller.cpp src/fsm.cpp src/policy.cpp)
 target_link_libraries(g1_control PUBLIC g1_base onnxruntime ${YAML_CPP})
 
 add_executable(g1_ctrl src/main.cpp)
@@ -71,7 +77,7 @@ target_link_libraries(g1_ctrl PRIVATE g1_control)
 add_executable(g1_diagnostics tools/diagnostics.cpp)
 target_link_libraries(g1_diagnostics PRIVATE g1_base)
 
-foreach(target g1_base g1_control g1_ctrl g1_diagnostics)
+foreach(target g1_base g1_io_transmit g1_control g1_ctrl g1_diagnostics)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 endforeach()
 target_compile_definitions(g1_ctrl PRIVATE G1_CONFIG_FILE="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")

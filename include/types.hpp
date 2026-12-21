@@ -1,5 +1,5 @@
 // Data shared by all modules. Everything here is in joint space: 23 joints in the order of kJointNames.
-// SDK motor slots exist only in io.cpp and command_publisher.cpp.
+// SDK motor slots exist only in io.cpp.
 // Pelvis frame: x forward, y left, z up. Signs and zero positions of the joints are those of the SDK.
 #ifndef G1_TYPES_HPP
 #define G1_TYPES_HPP

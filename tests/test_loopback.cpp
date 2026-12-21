@@ -14,9 +14,9 @@
 #include <vector>
 
 #include "check.hpp"
-#include "command_publisher.hpp"
 #include "config.hpp"
 #include "controller.hpp"
+#include "io.hpp"
 #include "policy.hpp"
 #include "robot_message.hpp"
 
