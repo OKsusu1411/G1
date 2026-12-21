@@ -29,6 +29,12 @@ namespace g1 {
 enum class Mode { Passive, FixStand, RL, Terminated };
 const char* to_string(Mode mode);
 
+// Reviewed safety values: a change needs its own evidence and review. See also kForeignQuietNs (below),
+// kStateTimeoutNs (io.hpp), kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (io.hpp).
+inline constexpr std::int64_t kMs = 1'000'000;                     // [ns]
+inline constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose
+inline constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
+
 // Start: no foreign LowCmd for this long [ns], after the release of the motion service. A reviewed safety value.
 inline constexpr std::int64_t kForeignQuietNs = 500'000'000;
 

@@ -44,6 +44,8 @@ bool exit_pressed(const Gamepad& pad);  // Select
 bool fixstand_requested(const Gamepad& pad, const Gamepad& previous);  // L2 + Up
 bool rl_requested(const Gamepad& pad, const Gamepad& previous);        // R1 + X
 
+inline constexpr float kDeadzone = 0.01F;  // of the full deflection; value of the Unitree examples
+
 // The stick positions as velocity command: full deflection is the end of the training range, in between proportional.
 // Left stick forward = vx, right stick to the left = positive wz (turn left). vy is always 0.
 VelocityCommand velocity_command(const Gamepad& pad, const std::array<double, 2>& vx_range,

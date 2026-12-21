@@ -42,7 +42,7 @@ void open_simulation_network();
 inline constexpr int kHardwareDomain = 0;  // the robot
 void open_hardware_network(const std::string& interface);
 
-// No valid LowState for longer than this is a fault. Reviewed safety value, like those in fsm.cpp.
+// No valid LowState for longer than this is a fault. Reviewed safety value, like those in fsm.hpp.
 inline constexpr std::int64_t kStateTimeoutNs = 20'000'000;
 
 // Ends the process without running destructors. The SDK has no way to wait for a running callback, so subscribers and
@@ -103,6 +103,8 @@ std::uint32_t message_crc(const LowCmdMsg& message);  // same rule as for LowSta
 // every other slot stays mode 0 with all values zero. `mode_machine` is the one the robot reports in LowState, sent back
 // unchanged as in the Unitree SDK (the G1 23-DoF reports 4); mode_pr is kModePr. CRC included. Sending is
 // CommandPublisher::publish.
+
+inline constexpr float kPassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
 
 // Damping only (kp = 0, so q has no effect): tau = -kd * dq_measured. It takes energy out of every motion, whatever the
 // pose is. It does not hold the robot up.

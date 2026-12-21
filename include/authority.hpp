@@ -9,6 +9,7 @@
 #ifndef G1_AUTHORITY_HPP
 #define G1_AUTHORITY_HPP
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -29,6 +30,7 @@ struct AuthorityStatus {
 inline constexpr int kServiceAttempts = 3;    // ReleaseMode and Damp at most this often (Unitree examples: no limit)
 inline constexpr double kServiceWaitS = 5.0;  // after each call: time for the service to show the change
 inline constexpr int kDampFsmId = 1;          // the locomotion service's damping state: Damp(), the remote's L2 + B
+inline constexpr std::chrono::milliseconds kPoll(100);  // return_motion_service(): interval of the questions
 
 // Asks the motion service for its mode and, if one is active, releases it with ReleaseMode, at most kServiceAttempts
 // times. After each ReleaseMode, CheckMode every 0.5 s until kServiceWaitS have passed; the last answer can come up to

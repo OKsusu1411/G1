@@ -16,7 +16,6 @@ namespace g1 {
 int open_console(bool hardware) {
   struct stat output {};
   fstat(STDOUT_FILENO, &output);
-  constexpr unsigned kFirstPseudoTerminal = 136, kLastPseudoTerminal = 143;  // Linux device numbers of /dev/pts/*
   const unsigned device = major(output.st_rdev);
   const bool pseudo_terminal =
       S_ISCHR(output.st_mode) && device >= kFirstPseudoTerminal && device <= kLastPseudoTerminal;

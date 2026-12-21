@@ -16,6 +16,8 @@
 
 namespace g1 {
 
+inline constexpr unsigned kFirstPseudoTerminal = 136, kLastPseudoTerminal = 143;  // Linux device numbers of /dev/pts/*
+
 // Descriptor for the messages of the control loop. A pseudo terminal (window, SSH, tmux) or a pipe is opened a second
 // time without blocking, so that a write never waits. (O_NONBLOCK on standard output itself would also change it for
 // the shell.) Anything else can wait for a disk or the kernel's console: simulation uses it as it is, hardware mode

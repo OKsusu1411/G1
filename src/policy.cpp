@@ -7,9 +7,6 @@
 namespace g1 {
 namespace {
 
-constexpr const char* kInputName = "observations";
-constexpr const char* kOutputName = "actions";
-
 // Both agents: current frame and history, each with 11 common entries and q, dq, previous action of every joint.
 int observation_size(const Config& config) { return (1 + config.history_length) * (2 * 11 + 3 * kJoints); }
 

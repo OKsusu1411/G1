@@ -6,8 +6,6 @@
 
 namespace g1 {
 
-constexpr float kDeadzone = 0.01F;  // of the full deflection; value of the Unitree examples
-
 Gamepad decode_gamepad(const std::array<std::uint8_t, 40>& packet) {
   Gamepad pad;
   pad.buttons = static_cast<std::uint16_t>(packet[2] | (packet[3] << 8));

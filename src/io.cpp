@@ -183,8 +183,6 @@ StateSnapshot StateReader::peek() {
 // --------------------------------------------------------------------------------------------------- sending side
 namespace {
 
-constexpr float kPassiveKd = 3;  // [N m s/rad], every joint. Reviewed safety value
-
 // Memory layout of the LowCmd class, see WireLowState of the receiving side.
 struct MotorCmd {
   std::uint8_t mode;

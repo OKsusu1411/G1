@@ -6,12 +6,6 @@
 
 namespace g1 {
 
-// Reviewed safety values: a change needs its own evidence and review. See also kForeignQuietNs (fsm.hpp),
-// kStateTimeoutNs (io.hpp), kAuthorityMaxAgeNs (authority.hpp) and kPassiveKd (io.cpp).
-constexpr std::int64_t kMs = 1'000'000;                     // [ns]
-constexpr std::int64_t kFixStandDurationNs = 3000 * kMs;    // time to the default pose
-constexpr std::int64_t kExitDampingNs = 2000 * kMs;         // damping before the program ends
-
 const char* to_string(Mode mode) {
   switch (mode) {
     case Mode::Passive: return "Passive";

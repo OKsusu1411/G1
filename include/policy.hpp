@@ -18,6 +18,9 @@
 
 namespace g1 {
 
+inline constexpr const char* kInputName = "observations";  // tensor names in the ONNX file
+inline constexpr const char* kOutputName = "actions";
+
 // Raw network output in policy order: 11 arm-agent values, then 12 leg-agent values (arm_joint_order, leg_joint_order).
 using Action = std::array<float, kJoints>;
 

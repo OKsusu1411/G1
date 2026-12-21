@@ -69,7 +69,6 @@ std::string release_motion_service(const std::function<bool()>& abort_requested)
 std::string return_motion_service(const std::string& mode, const std::function<bool()>& rival_appeared) {
   // Both clients are ready before the selection: Damp must follow it at once, because the state the locomotion
   // service starts in is not known. Its answers are polled every 0.1 s for the same reason.
-  constexpr std::chrono::milliseconds kPoll(100);
   unitree::robot::b2::MotionSwitcherClient switcher;
   switcher.Init();
   unitree::robot::g1::LocoClient loco;
