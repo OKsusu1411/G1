@@ -41,7 +41,6 @@ ImuMsg torso;
 std::uint64_t received = 0, rejected = 0, torso_received = 0, commands = 0, packet_changes = 0;
 std::uint16_t buttons_seen = 0;
 g1::Reject last_reject = g1::Reject::None;
-bool counting = false;  // the counts above start where 253b6e3 started its second LowState subscriber
 
 int problems = 0;
 
@@ -165,21 +164,25 @@ int run(const std::string& network, int seconds) {
     g1::open_simulation_network();
   }
   // Never destroyed: a callback may still run when the program ends.
+  // Two LowState subscriptions, as in 253b6e3: `state_reader`, in place of StateReader and started first, keeps the
+  // newest valid sample and the longest gap; `raw`, started after the motion service monitor, counts. Each covers the
+  // same time as before.
+  auto& state_reader = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
   auto& service = *new g1::MotionServiceMonitor;
   auto& torso_imu = *new unitree::robot::ChannelSubscriber<ImuMsg>("rt/secondary_imu");
   auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
   auto& lowcmd = *new unitree::robot::ChannelSubscriber<unitree_hg::msg::dds_::LowCmd_>("rt/lowcmd");
-  // LowState is followed from here, where StateReader started in 253b6e3; it is counted from after the start of the
-  // motion service monitor, where the second subscriber started. The report covers the same times as before.
-  raw.InitChannel([](const void* message) {
+  state_reader.InitChannel([](const void* message) {  // what StateReader::receive did
     const auto& arrived = *static_cast<const g1::LowStateMsg*>(message);
+    g1::RobotState decoded;
+    if (g1::decode(arrived, decoded) != g1::Reject::None) return;
     const std::lock_guard<std::mutex> lock(mutex);
-    if (!counting) {  // what StateReader did: the newest valid sample and the longest gap only
-      g1::RobotState state;
-      if (g1::decode(arrived, state) == g1::Reject::None) g1::detail::add_valid(latest, arrived, state, g1::now_ns());
-      return;
-    }
-    newest = arrived;
+    g1::detail::add_valid(latest, arrived, decoded, g1::now_ns());
+  });
+  if (hardware) service.start();
+  raw.InitChannel([](const void* message) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    newest = *static_cast<const g1::LowStateMsg*>(message);
     buttons_seen = static_cast<std::uint16_t>(buttons_seen | g1::decode_gamepad(newest.wireless_remote()).buttons);
     ++received;
     g1::RobotState state;
@@ -187,17 +190,11 @@ int run(const std::string& network, int seconds) {
     if (result == g1::Reject::None) {
       packet_changes += newest.wireless_remote() != newest_valid.wireless_remote() ? 1 : 0;
       newest_valid = newest;
-      g1::detail::add_valid(latest, newest, state, g1::now_ns());
     } else {
       ++rejected;
       last_reject = result;
     }
   });
-  if (hardware) service.start();
-  {
-    const std::lock_guard<std::mutex> lock(mutex);
-    counting = true;
-  }
   torso_imu.InitChannel([](const void* message) {
     const std::lock_guard<std::mutex> lock(mutex);
     torso = *static_cast<const ImuMsg*>(message);
