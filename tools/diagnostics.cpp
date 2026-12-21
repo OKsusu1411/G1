@@ -20,6 +20,16 @@
 #include "g1_23dof/gamepad.hpp"
 #include "g1_23dof/io.hpp"
 
+// This program only listens to rt/lowcmd. The SDK's channel class has a Write for every message type it is used with,
+// even when no writer is ever created, which would put a LowCmd writer into this binary. For this program only (the
+// specialization is in no other translation unit and must come before any use of the channel), Write sends nothing.
+// tests/test_no_sending_code.sh checks the binary.
+template <>
+bool unitree::common::DdsTopicChannel<unitree_hg::msg::dds_::LowCmd_>::Write(const unitree_hg::msg::dds_::LowCmd_&,
+                                                                          int64_t) {
+  return false;
+}
+
 namespace {
 
 // Shared with the SDK callbacks, which can run until the process ends: static lifetime.
