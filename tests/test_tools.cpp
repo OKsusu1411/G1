@@ -17,8 +17,9 @@ using namespace g1;
 namespace {
 
 // fault 1: another mode_machine; 2: every 10th message corrupt, motor error; 3: every 10th message a dq not finite
-// (CRC valid); 4: 50 ms pause every 0.5 s
+// (CRC valid)
 std::atomic<int> lowcmds{0}, fault{0};
+std::atomic<std::int64_t> pause_at_ns{0};  // once at this time: no LowState for 50 ms, then on at the normal rate
 std::atomic<bool> buttons{false};         // L2 + F1 + B held
 
 void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
@@ -37,7 +38,8 @@ void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
     seal(message);
     if (fault == 2 && tick % 10 == 0) message.crc(message.crc() + 1);
     publisher.Write(message);
-    if (fault == 4 && tick % 250 == 0) {  // no LowState for 50 ms, then on at the normal rate
+    if (pause_at_ns != 0 && now_ns() >= pause_at_ns) {
+      pause_at_ns = 0;
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       next = std::chrono::steady_clock::now();
     }
@@ -78,7 +80,7 @@ int main(int argc, char** argv) {
   std::thread([&] { fake_robot(state); }).detach();
 
   CHECK(run(diagnostics + " sim 2") == 0);
-  CHECK(says("info     machine type     mode_machine 4 (sent back unchanged in LowCmd") && says("0 rejected") &&
+  CHECK(says("info     machine type     mode_machine 4 (sent back unchanged in LowCmd") && says("valid, 0 rejected") &&
         says("right_wrist_roll_joint, 61 deg C"));
   CHECK(says("slot 18 left_elbow_joint") && says("q   1.250 rad") && says("0 problem(s)"));
   CHECK(says("sticks (0.10, 0.50) (0.20, 0.30)"));
@@ -91,16 +93,17 @@ int main(int argc, char** argv) {
 
   fault = 1;
   CHECK(run(diagnostics + " sim 1") == 0);
-  CHECK(says("info     machine type     mode_machine 5 (") && says("0 rejected"));  // shown, not rejected
+  CHECK(says("info     machine type     mode_machine 5 (") && says("valid, 0 rejected"));  // shown, not rejected
   fault = 2;
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: crc") && says("PROBLEM  motor status     left_knee_joint: 0x80"));
   fault = 3;  // rejected for a value that is not finite: a problem, and the reason is shown
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: value not finite") && says("ok       freshness"));
-  fault = 4;  // the longest time without a valid message counts, also when LowState came back before the report
+  fault = 0;  // one gap early in the 2 s, then LowState as usual: only the remembered longest gap can be the problem
+  pause_at_ns = now_ns() + 700'000'000;
   CHECK(run(diagnostics + " sim 2") == 1);
-  CHECK(says("PROBLEM  freshness") && says("0 rejected"));
+  CHECK(says("PROBLEM  freshness") && says("valid, 0 rejected") && says(": 1 problem(s)") && pause_at_ns == 0);
 
   CHECK(lowcmds == 0);  // it has not sent a command
 

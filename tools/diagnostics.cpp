@@ -158,7 +158,7 @@ int run(const std::string& network, int seconds) {
   auto& torso_imu = *new unitree::robot::ChannelSubscriber<ImuMsg>("rt/secondary_imu");
   auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
   auto& lowcmd = *new unitree::robot::ChannelSubscriber<unitree_hg::msg::dds_::LowCmd_>("rt/lowcmd");
-  if (hardware) service.start();
+  // The LowState subscription first, where StateReader started before: the snapshot covers the same time as before.
   raw.InitChannel([](const void* message) {
     const std::lock_guard<std::mutex> lock(mutex);
     newest = *static_cast<const g1::LowStateMsg*>(message);
@@ -175,6 +175,7 @@ int run(const std::string& network, int seconds) {
       last_reject = result;
     }
   });
+  if (hardware) service.start();
   torso_imu.InitChannel([](const void* message) {
     const std::lock_guard<std::mutex> lock(mutex);
     torso = *static_cast<const ImuMsg*>(message);
