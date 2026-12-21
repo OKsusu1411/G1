@@ -38,7 +38,7 @@ Hardware mode에서는 이 제어 경로와 별도로 Unitree Motion Service의 
 | `main.cpp` | 설정 및 ONNX 초기화, DDS network 선택, signal 처리, Controller 실행 및 종료 |
 | `controller.cpp` | 시작 절차와 100 Hz control loop를 관리하고 각 module의 실행 순서를 조정 |
 | `fsm.cpp` | Finite State Machine (FSM)을 의미하며, 현재 제어 Mode와 fault detection, 그에따른 reaction을 결정 |
-| `io.cpp` | Robot 통신 interface. 수신: DDS network, `LowState` 수신·검증 및 최신 robot state 관리. 송신: `LowCmd` 생성·CRC 계산·송신, 외부 `LowCmd` 감지 |
+| `io.hpp`, `io.cpp` | Robot 통신 interface. 수신: DDS network, `LowState` 수신·검증 및 최신 robot state 관리. 송신: `LowCmd` 생성·CRC 계산·송신, 외부 `LowCmd` 감지 |
 | `gamepad.cpp` | Unitree remote 입력을 Mode 전환 및 velocity command로 변환 |
 | `policy.cpp` | Observation 구성, history 관리, ONNX inference, action-to-target 변환 |
 | `authority.cpp` | Hardware mode의 Motion Service 해제, 상태 감시 및 제어권 반환 |
@@ -46,7 +46,7 @@ Hardware mode에서는 이 제어 경로와 별도로 Unitree Motion Service의 
 
 소스는 `src/g1_23dof/`, 헤더는 `include/g1_23dof/`에 있으며 `#include "g1_23dof/<name>.hpp"`로 포함한다. 각 module의 compile-time constant는 해당 module의 헤더에 정의한다.
 
-`io.cpp`는 두 번 compile된다. 수신부는 `g1_base`에, 송신부(`G1_IO_TRANSMIT`)는 `g1_io_transmit`을 통해 `g1_control`에만 포함된다. Read-only `g1_diagnostics`는 `g1_base`만 link하므로 `LowCmd` 송신 코드를 포함하지 않으며, `tests/test_no_sending_code.sh`가 `g1_diagnostics`와 `libg1_base.a`의 심볼을 검사한다.
+`io.cpp`(`StateReader`, `LowCmd` 생성·송신, 외부 `LowCmd` 감지)는 한 번만 compile되어 `g1_control`에만 포함된다. `LowState` CRC·검증·decoding, network 초기화, snapshot 갱신 규칙(`detail::add_valid`)은 `io.hpp`의 inline 함수이며, read-only `g1_diagnostics`는 이를 자체 subscriber와 함께 사용하고 `g1_base`(`gamepad.cpp`, `authority.cpp`)만 link한다. 따라서 `g1_diagnostics`는 `LowCmd` 송신 코드를 포함하지 않으며, `tests/test_no_sending_code.sh`가 `g1_diagnostics`와 `libg1_base.a`의 심볼을 검사한다.
 
 ---
 

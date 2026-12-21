@@ -16,8 +16,9 @@ using namespace g1;
 
 namespace {
 
-std::atomic<int> lowcmds{0}, fault{0};  // fault 1: another mode_machine; 2: every 10th message corrupt, motor error;
-                                         // 3: every 10th message a dq not finite (CRC valid); 4: 50 ms pause every 0.5 s
+// fault 1: another mode_machine; 2: every 10th message corrupt, motor error; 3: every 10th message a dq not finite
+// (CRC valid); 4: 50 ms pause every 0.5 s
+std::atomic<int> lowcmds{0}, fault{0};
 std::atomic<bool> buttons{false};         // L2 + F1 + B held
 
 void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {

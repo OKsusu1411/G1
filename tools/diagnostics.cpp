@@ -26,6 +26,7 @@ namespace {
 std::mutex mutex;
 using ImuMsg = unitree_hg::msg::dds_::IMUState_;
 g1::LowStateMsg newest, newest_valid;
+g1::StateSnapshot latest;  // newest valid sample and longest gap, kept by the rule of StateReader (detail::add_valid)
 ImuMsg torso;
 std::uint64_t received = 0, rejected = 0, torso_received = 0, commands = 0, packet_changes = 0;
 std::uint16_t buttons_seen = 0;
@@ -47,8 +48,9 @@ const char* verdict(bool ok) {
   return ok ? "ok" : "PROBLEM";
 }
 
-void report(const g1::StateSnapshot& robot, const g1::AuthorityStatus& service, bool hardware, double seconds) {
+void report(const g1::AuthorityStatus& service, bool hardware, double seconds) {
   const std::lock_guard<std::mutex> lock(mutex);
+  const g1::StateSnapshot robot = latest;  // under the same lock as the counters: one consistent picture
   const double rate = static_cast<double>(received) / seconds;
   line(verdict(received > 0), "LowState", "%llu messages, %.0f per second", static_cast<unsigned long long>(received), rate);
   if (received == 0) return;
@@ -152,12 +154,10 @@ int run(const std::string& network, int seconds) {
     g1::open_simulation_network();
   }
   // Never destroyed: a callback may still run when the program ends.
-  auto& reader = *new g1::StateReader;
   auto& service = *new g1::MotionServiceMonitor;
   auto& torso_imu = *new unitree::robot::ChannelSubscriber<ImuMsg>("rt/secondary_imu");
   auto& raw = *new unitree::robot::ChannelSubscriber<g1::LowStateMsg>(g1::kLowStateTopic);
   auto& lowcmd = *new unitree::robot::ChannelSubscriber<unitree_hg::msg::dds_::LowCmd_>("rt/lowcmd");
-  reader.start();
   if (hardware) service.start();
   raw.InitChannel([](const void* message) {
     const std::lock_guard<std::mutex> lock(mutex);
@@ -169,6 +169,7 @@ int run(const std::string& network, int seconds) {
     if (result == g1::Reject::None) {
       packet_changes += newest.wireless_remote() != newest_valid.wireless_remote() ? 1 : 0;
       newest_valid = newest;
+      g1::detail::add_valid(latest, newest, state, g1::now_ns());
     } else {
       ++rejected;
       last_reject = result;
@@ -186,7 +187,7 @@ int run(const std::string& network, int seconds) {
   std::printf("g1_diagnostics: listening for %d s\n", seconds);
   std::fflush(stdout);
   std::this_thread::sleep_for(std::chrono::seconds(seconds));
-  report(reader.read(), service.latest(), hardware, seconds);
+  report(service.latest(), hardware, seconds);
   std::printf("g1_diagnostics: %d problem(s)\n", problems);
   return problems == 0 ? 0 : 1;
 }

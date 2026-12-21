@@ -1,7 +1,7 @@
 #!/bin/bash
 # The read-only g1_diagnostics contains no code that sends a motor command (no writer for LowCmd, nothing of our
-# publisher). Neither does g1_base, which holds the receiving side of io.cpp (its sending side is only in g1_control),
-# whatever g1_diagnostics uses of it. Release and return of the motion service are in g1_base (authority.cpp) and so in
+# publisher). Neither does g1_base: io.cpp, with StateReader and the sending side, is only in g1_control; g1_diagnostics
+# uses the inline receiving functions of io.hpp, whatever else it uses of g1_base. Release and return of the motion service are in g1_base (authority.cpp) and so in
 # g1_diagnostics too, unused, like the SDK's ReleaseMode and SelectMode that come with CheckMode. For those the source
 # is searched for calls.
 build=$1

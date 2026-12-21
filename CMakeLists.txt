@@ -57,18 +57,13 @@ target_link_libraries(onnxruntime INTERFACE "${ONNXRUNTIME_ROOT}/lib/libonnxrunt
 add_link_options("LINKER:--disable-new-dtags")
 
 # -------------------------------------------------------------------------------------------------------- Programs
-# io.cpp is compiled twice: its receiving side into g1_base, its sending side (G1_IO_TRANSMIT) into g1_io_transmit,
-# which only g1_control contains. The two sides never share an object file.
-add_library(g1_base STATIC src/g1_23dof/io.cpp src/g1_23dof/gamepad.cpp  # receives; authority.cpp also releases
-  src/g1_23dof/authority.cpp)
+# g1_base: what the read-only g1_diagnostics may use, besides the receiving functions inline in io.hpp (authority.cpp
+# also releases). io.cpp (StateReader and the sending side) is compiled once, into g1_control.
+add_library(g1_base STATIC src/g1_23dof/gamepad.cpp src/g1_23dof/authority.cpp)
 target_include_directories(g1_base PUBLIC include)
 target_link_libraries(g1_base PUBLIC unitree_sdk)
 
-add_library(g1_io_transmit OBJECT src/g1_23dof/io.cpp)  # sends LowCmd
-target_compile_definitions(g1_io_transmit PRIVATE G1_IO_TRANSMIT)
-target_link_libraries(g1_io_transmit PRIVATE g1_base)  # include directories and the SDK
-
-add_library(g1_control STATIC $<TARGET_OBJECTS:g1_io_transmit> src/g1_23dof/controller.cpp src/g1_23dof/fsm.cpp
+add_library(g1_control STATIC src/g1_23dof/io.cpp src/g1_23dof/controller.cpp src/g1_23dof/fsm.cpp
   src/g1_23dof/policy.cpp)
 target_link_libraries(g1_control PUBLIC g1_base onnxruntime ${YAML_CPP})
 
@@ -79,7 +74,7 @@ target_link_libraries(g1_ctrl PRIVATE g1_control)
 add_executable(g1_diagnostics tools/diagnostics.cpp)
 target_link_libraries(g1_diagnostics PRIVATE g1_base)
 
-foreach(target g1_base g1_io_transmit g1_control g1_ctrl g1_diagnostics)
+foreach(target g1_base g1_control g1_ctrl g1_diagnostics)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 endforeach()
 target_compile_definitions(g1_ctrl PRIVATE G1_CONFIG_FILE="${CMAKE_SOURCE_DIR}/config/g1_23dof.yaml")
