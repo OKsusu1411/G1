@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -15,7 +16,8 @@ using namespace g1;
 
 namespace {
 
-std::atomic<int> lowcmds{0}, fault{0};  // fault 1: another mode_machine; 2: every 10th message corrupt, motor error
+std::atomic<int> lowcmds{0}, fault{0};  // fault 1: another mode_machine; 2: every 10th message corrupt, motor error;
+                                         // 3: every 10th message a dq not finite (CRC valid); 4: 50 ms pause every 0.5 s
 std::atomic<bool> buttons{false};         // L2 + F1 + B held
 
 void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
@@ -30,9 +32,14 @@ void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
     if (buttons) message.wireless_remote() = gamepad_packet({Button::L2, Button::F1, Button::B});
     if (fault == 1) message.mode_machine(5);
     if (fault == 2) message.motor_state()[3].motorstate(0x80);
+    if (fault == 3 && tick % 10 == 0) message.motor_state()[3].dq(std::nanf(""));
     seal(message);
     if (fault == 2 && tick % 10 == 0) message.crc(message.crc() + 1);
     publisher.Write(message);
+    if (fault == 4 && tick % 250 == 0) {  // no LowState for 50 ms, then on at the normal rate
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      next = std::chrono::steady_clock::now();
+    }
     std::this_thread::sleep_until(next += std::chrono::milliseconds(2));
   }
 }
@@ -76,6 +83,7 @@ int main(int argc, char** argv) {
   CHECK(says("sticks (0.10, 0.50) (0.20, 0.30)"));
   CHECK(says("gamepad packet   changed 1 times, last: 00 00 00 00 cd cc cc 3d"));
   CHECK(says("buttons seen 0x0000,"));
+  CHECK(says("ok       freshness"));
   buttons = true;
   CHECK(run(diagnostics + " sim 1") == 0 && says("buttons seen 0x0260,"));
   buttons = false;
@@ -86,6 +94,12 @@ int main(int argc, char** argv) {
   fault = 2;
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: crc") && says("PROBLEM  motor status     left_knee_joint: 0x80"));
+  fault = 3;  // rejected for a value that is not finite: a problem, and the reason is shown
+  CHECK(run(diagnostics + " sim 1") == 1);
+  CHECK(says("PROBLEM  validity") && says("last reason: value not finite") && says("ok       freshness"));
+  fault = 4;  // the longest time without a valid message counts, also when LowState came back before the report
+  CHECK(run(diagnostics + " sim 2") == 1);
+  CHECK(says("PROBLEM  freshness") && says("0 rejected"));
 
   CHECK(lowcmds == 0);  // it has not sent a command
 
