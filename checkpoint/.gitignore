@@ -1,3 +1,0 @@
-# Trained policies are not published here, except agent_92000.onnx (the deployed policy, tracked by the
-# researcher's decision).
-*.onnx

@@ -1,5 +1,0 @@
-build/
-build-*/
-# local data and logs are never published
-tests/data/
-*.csv
