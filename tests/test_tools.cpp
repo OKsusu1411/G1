@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -19,7 +20,7 @@ namespace {
 // fault 1: another mode_machine; 2: every 10th message corrupt, motor error; 3: every 10th message a dq not finite
 // (CRC valid)
 std::atomic<int> lowcmds{0}, fault{0};
-std::atomic<std::int64_t> pause_at_ns{0};  // once at this time: no LowState for 50 ms, then on at the normal rate
+std::atomic<std::int64_t> pause_at_ns{0};  // once at this time: no LowState for 150 ms, then on at the normal rate
 std::atomic<bool> buttons{false};         // L2 + F1 + B held
 
 void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
@@ -40,7 +41,7 @@ void fake_robot(unitree::robot::ChannelPublisher<LowStateMsg>& publisher) {
     publisher.Write(message);
     if (pause_at_ns != 0 && now_ns() >= pause_at_ns) {
       pause_at_ns = 0;
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
       next = std::chrono::steady_clock::now();
     }
     std::this_thread::sleep_until(next += std::chrono::milliseconds(2));
@@ -60,6 +61,13 @@ bool says(const std::string& text) {
   if (output.find(text) != std::string::npos) return true;
   std::printf("'%s' is not in:\n%s", text.c_str(), output.c_str());
   return false;
+}
+
+// The longest time without a valid message that the last report gives, in ms (-1 without one).
+double longest_gap_ms() {
+  const std::string key = "longest time without a valid message ";
+  const auto at = output.find(key);
+  return at == std::string::npos ? -1.0 : std::strtod(output.c_str() + at + key.size(), nullptr);
 }
 
 }  // namespace
@@ -100,10 +108,11 @@ int main(int argc, char** argv) {
   fault = 3;  // rejected for a value that is not finite: a problem, and the reason is shown
   CHECK(run(diagnostics + " sim 1") == 1);
   CHECK(says("PROBLEM  validity") && says("last reason: value not finite") && says("ok       freshness"));
-  fault = 0;  // one gap early in the 2 s, then LowState as usual: only the remembered longest gap can be the problem
-  pause_at_ns = now_ns() + 700'000'000;
+  fault = 0;  // one gap early in the 2 s, then LowState as usual: only the remembered longest gap can be the problem,
+  pause_at_ns = now_ns() + 700'000'000;  // and it is that gap, not the age of the newest message at the report
   CHECK(run(diagnostics + " sim 2") == 1);
   CHECK(says("PROBLEM  freshness") && says("valid, 0 rejected") && says(": 1 problem(s)") && pause_at_ns == 0);
+  CHECK(longest_gap_ms() >= 140.0);
 
   CHECK(lowcmds == 0);  // it has not sent a command
 

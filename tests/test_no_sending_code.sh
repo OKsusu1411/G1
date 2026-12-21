@@ -1,6 +1,7 @@
 #!/bin/bash
-# The read-only g1_diagnostics contains no code that sends a motor command (no writer for LowCmd in any form of the
-# DDS or SDK writer templates, nothing of our publisher). Neither does g1_base: io.cpp, with StateReader and the sending
+# The read-only g1_diagnostics contains no code that sends a motor command (no function, vtable or typeinfo of a LowCmd
+# writer of the DDS or SDK templates, nothing of our publisher; the empty writer pointer of a receive-only SDK channel
+# is no such code). Neither does g1_base: io.cpp, with StateReader and the sending
 # side, is only in g1_control; g1_diagnostics uses the inline receiving functions of io.hpp, whatever else it uses of
 # g1_base. Release and return of the motion service are in g1_base (authority.cpp) and so in g1_diagnostics too,
 # unused, like the SDK's ReleaseMode and SelectMode that come with CheckMode. For those the source is searched for
@@ -9,7 +10,7 @@ build=$1
 status=0
 for program in g1_diagnostics libg1_base.a; do
   symbols=$(nm -C "$build/$program") || { echo "FAIL: cannot read $program"; exit 1; }
-  if grep -E 'ChannelPublisher<|(DataWriter|DdsWriter)<unitree_hg::msg::dds_::LowCmd_[,>]|g1::CommandPublisher|g1::passive_command|g1::position_command' <<<"$symbols"; then
+  if grep -E 'ChannelPublisher<|(DataWriter|DdsWriter)<unitree_hg::msg::dds_::LowCmd_(, [^<>]*)?>(::|$)|g1::CommandPublisher|g1::passive_command|g1::position_command' <<<"$symbols"; then
     echo "FAIL: $program contains code that sends"
     status=1
   fi
@@ -17,9 +18,9 @@ done
 # The same search must find something in the controller, otherwise it proves nothing.
 symbols=$(nm -C "$build/g1_ctrl")
 grep -qE 'g1::CommandPublisher' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
-grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_>' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
-grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_,' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
-grep -qE 'DdsWriter<unitree_hg::msg::dds_::LowCmd_>' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
+grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_>::' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
+grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_, [^<>]*>::' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
+grep -qE 'DdsWriter<unitree_hg::msg::dds_::LowCmd_>::' <<<"$symbols" || { echo "FAIL: the search does not work"; status=1; }
 # Calls that change the robot's own controller: each exactly once, in authority.cpp. No other locomotion command (the
 # robot is given back in damping only). The two functions around them: defined there, called once from the controller.
 source=$(dirname "$0")/..
