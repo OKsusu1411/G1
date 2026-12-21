@@ -37,7 +37,7 @@ joint_damping: [              # kd [N m s/rad]
   0.90722287, 0.90722287, 0.90722287, 0.90722287, 0.90722287]         # right arm
 
 # ---------------------------------------------------------------------------------------------------------- Policy
-policy_path: ../checkpoint/agent_92000.onnx            # relative to this file
+policy_path: ../checkpoint/walk_policy.onnx            # relative to this file
 history_length: 5             # earlier frames in the observation; zeros at RL entry
 action_scale: 0.5             # target = default_joint_pos + action_scale * action
 gait_phase_period_s: 1.0

@@ -15,4 +15,7 @@ Onboard controller for the Unitree G1 23-DoF (type 10 in the Explore app; LowSta
 - Never relax a test limit to make a test pass. Report what was not run as NOT RUN.
 
 ## Not for this public repository
-Trained policies (except `checkpoint/agent_92000.onnx`, the deployed policy, published by the researcher's decision), recorded training samples, raw robot logs, unpublished results, credentials, personal paths.
+Recorded training samples, raw robot logs, unpublished results, credentials, personal paths.
+
+Trained policies are published: they go in `checkpoint/` and are tracked (the researchers' decision). The deployed one is
+the file that `policy_path` in `config/g1_23dof.yaml` names (now `checkpoint/walk_policy.onnx`).

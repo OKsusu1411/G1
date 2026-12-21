@@ -164,7 +164,7 @@ Policy와 함께 학습된 parameter는 임의로 변경하지 않습니다.
 
 ```text
 config/             Runtime configuration
-checkpoint/         ONNX policy
+checkpoint/         ONNX policies (tracked; the deployed one is policy_path in the config)
 include/g1_23dof/   Controller interfaces and shared types
 src/g1_23dof/       Controller implementation
 tools/              Diagnostics and deployment utilities

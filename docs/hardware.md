@@ -77,7 +77,7 @@ grep -E '^(mode|network_interface|control_frequency_hz|policy_path):' config/g1_
 실행 확인 프롬프트:
 
 ```text
-g1_ctrl: policy .../checkpoint/agent_92000.onnx
+g1_ctrl: policy .../checkpoint/walk_policy.onnx
 g1_ctrl: THIS CONTROLS THE ROBOT on interface eth0, DDS domain 0.
 The robot must be supported, and a stop that does not depend on this program must be in reach.
 It releases the robot's own motion controller: the robot goes limp.

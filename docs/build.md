@@ -75,7 +75,7 @@ cmake --build build -j 4
 ```bash
 ldd build/g1_ctrl | grep -E 'ddsc|onnx|not found'
 grep '^policy_path:' config/g1_23dof.yaml
-test -f checkpoint/agent_92000.onnx && echo "policy exists"
+test -f checkpoint/walk_policy.onnx && echo "policy exists"
 ```
 
 `not found`가 없어야 한다. Policy 파일명은 YAML의 `policy_path`와 일치시킨다(위 명령은 현재 Policy 기준).

@@ -3,6 +3,7 @@
 ## 1. ONNX Policy
 
 Policy 파일은 `checkpoint/`에 저장하고, `config/g1_23dof.yaml`의 `policy_path`에 지정한다. 경로는 YAML 파일의 위치를 기준으로 한다.
+`checkpoint/`의 Policy 파일은 저장소에 함께 올린다(공개). 현재 배포 Policy는 `checkpoint/walk_policy.onnx`이다.
 
 ```yaml
 policy_path: ../checkpoint/<your/onnx/filename>
@@ -56,7 +57,7 @@ q_target = default_joint_pos + action_scale * action
 
 ## 4. Policy 교체
 
-1. 새 ONNX 파일을 `checkpoint/`에 배치하고 `policy_path`를 변경한다.
+1. 새 ONNX 파일을 `checkpoint/`에 배치하고 `policy_path`를 변경한다. 더 이상 쓰지 않는 Policy 파일은 삭제한다.
 2. 관절 순서, Observation 구성, 기본 자세, PD gain, Action 배율 및 제어 주기가 학습 환경과 일치하는지 확인한다.
 3. Observation 또는 Action의 의미·구성이 달라졌으면 `src/g1_23dof/policy.cpp`를 변경한다. Tensor Shape가 동일하더라도 학습 환경과의 정합성을 확인한다.
 4. `mode: sim`에서 [build.md](build.md)의 CTest, MuJoCo 검증을 수행한다.
