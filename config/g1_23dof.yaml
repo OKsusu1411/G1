@@ -1,0 +1,72 @@
+# Unitree G1 23-DoF (machine type 10): configuration of the onboard controller.
+#
+# Everything below "Control" comes from the training of the policy. Do not tune it. Neither the controller nor the tests
+# compare this file with the training: check a new policy or changed values in simulation. See docs/policy.md.
+# Machine type and motor slots are in the code (io.hpp, types.hpp), safety limits in fsm.cpp.
+
+mode: sim                         # sim: simulator on this computer, DDS domain 1 on lo. hw: THE ROBOT, after confirmation
+network_interface: "eth0"         # mode hw only: interface of this computer that is connected to the robot
+
+# --------------------------------------------------------------------------------------------------------- Control
+control_frequency_hz: 100     # one policy step per control cycle
+
+# ---------------------------------------------------------------------------------------------------------- Joints
+# Order of the three arrays = kJointNames in include/types.hpp:
+#   leg: hip pitch, hip roll, hip yaw, knee, ankle pitch, ankle roll
+#   arm: shoulder pitch, shoulder roll, shoulder yaw, elbow, wrist roll
+
+default_joint_pos: [          # [rad]
+  -0.0873, 0.0, 0.0, 0.3491, -0.2618, 0.0,                            # left leg
+  -0.0873, 0.0, 0.0, 0.3491, -0.2618, 0.0,                            # right leg
+  0.0,                                                                # waist yaw
+  0.0, 0.2182, 0.0, 1.309, 0.0,                                       # left arm
+  0.0, -0.2182, 0.0, 1.309, 0.0]                                      # right arm
+
+joint_stiffness: [            # kp [N m/rad]
+  99.09843, 99.09843, 40.179237, 99.09843, 28.501245, 28.501245,      # left leg
+  99.09843, 99.09843, 40.179237, 99.09843, 28.501245, 28.501245,      # right leg
+  40.179237,                                                          # waist yaw
+  14.250623, 14.250623, 14.250623, 14.250623, 14.250623,              # left arm
+  14.250623, 14.250623, 14.250623, 14.250623, 14.250623]              # right arm
+
+joint_damping: [              # kd [N m s/rad]
+  6.3088017, 6.3088017, 2.5578897, 6.3088017, 1.8144457, 1.8144457,   # left leg
+  6.3088017, 6.3088017, 2.5578897, 6.3088017, 1.8144457, 1.8144457,   # right leg
+  2.5578897,                                                          # waist yaw
+  0.90722287, 0.90722287, 0.90722287, 0.90722287, 0.90722287,         # left arm
+  0.90722287, 0.90722287, 0.90722287, 0.90722287, 0.90722287]         # right arm
+
+# ---------------------------------------------------------------------------------------------------------- Policy
+policy_path: ../checkpoint/agent_92000.onnx            # relative to this file
+history_length: 5             # earlier frames in the observation; zeros at RL entry
+action_scale: 0.5             # target = default_joint_pos + action_scale * action
+gait_phase_period_s: 1.0
+vx_range: [0.0, 1.5]          # velocity command: forward [m/s]
+wz_range: [-1.0, 1.0]         # turn rate [rad/s]
+
+# Order of the joints in observation and action: arm agent, then leg agent. Left and right alternate.
+arm_joint_order:
+  - waist_yaw_joint
+  - left_shoulder_pitch_joint
+  - right_shoulder_pitch_joint
+  - left_shoulder_roll_joint
+  - right_shoulder_roll_joint
+  - left_shoulder_yaw_joint
+  - right_shoulder_yaw_joint
+  - left_elbow_joint
+  - right_elbow_joint
+  - left_wrist_roll_joint
+  - right_wrist_roll_joint
+leg_joint_order:
+  - left_hip_pitch_joint
+  - right_hip_pitch_joint
+  - left_hip_roll_joint
+  - right_hip_roll_joint
+  - left_hip_yaw_joint
+  - right_hip_yaw_joint
+  - left_knee_joint
+  - right_knee_joint
+  - left_ankle_pitch_joint
+  - right_ankle_pitch_joint
+  - left_ankle_roll_joint
+  - right_ankle_roll_joint
