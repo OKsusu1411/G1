@@ -154,6 +154,10 @@ void Fsm::operator_requests(const FsmInput& input) {
       break;
 
     case Mode::RL:
+      if (requests.fixstand){
+        go(Mode::FixStand, "user");
+      }
+      break;
     case Mode::Terminated:
       break;
   }
