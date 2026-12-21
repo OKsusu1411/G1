@@ -30,7 +30,7 @@ policy_path: ../checkpoint/<your/onnx/filename>
 | `vx_range`, `wz_range` | 전진 속도 [m/s] 및 회전 속도 [rad/s] 명령 범위 |
 | `arm_joint_order`, `leg_joint_order` | 학습 Policy의 관절 순서 |
 
-기본 자세 및 PD gain의 배열 순서는 `include/types.hpp`의 `kJointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
+기본 자세 및 PD gain의 배열 순서는 `include/g1_23dof/types.hpp`의 `kJointNames`를 따른다. Policy 관절 순서는 이 배열과 독립적으로 지정하며, Arm 11개와 Leg 12개에 모든 관절을 중복 없이 포함한다.
 
 > 설정을 바꾼 뒤에는 값을 직접 확인하고 MuJoCo로 검증한다.
 
@@ -58,7 +58,7 @@ q_target = default_joint_pos + action_scale * action
 
 1. 새 ONNX 파일을 `checkpoint/`에 배치하고 `policy_path`를 변경한다.
 2. 관절 순서, Observation 구성, 기본 자세, PD gain, Action 배율 및 제어 주기가 학습 환경과 일치하는지 확인한다.
-3. Observation 또는 Action의 의미·구성이 달라졌으면 `src/policy.cpp`를 변경한다. Tensor Shape가 동일하더라도 학습 환경과의 정합성을 확인한다.
+3. Observation 또는 Action의 의미·구성이 달라졌으면 `src/g1_23dof/policy.cpp`를 변경한다. Tensor Shape가 동일하더라도 학습 환경과의 정합성을 확인한다.
 4. `mode: sim`에서 [build.md](build.md)의 CTest, MuJoCo 검증을 수행한다.
 
 YAML과 ONNX 파일은 프로그램 시작 시 로드된다. 파일만 변경한 경우 재빌드는 필요하지 않으며, 실행 중인 Controller를 정상 종료한 후 다시 실행한다. C++ 소스를 변경했다면 다시 빌드한다.

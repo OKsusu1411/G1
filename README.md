@@ -163,13 +163,13 @@ Policy와 함께 학습된 parameter는 임의로 변경하지 않습니다.
 ## Repository Structure
 
 ```text
-config/       Runtime configuration
-checkpoint/   ONNX policy
-include/      Controller interfaces and shared types
-src/          Controller implementation
-tools/        Diagnostics and deployment utilities
-tests/        Offline and loopback tests
-docs/         Build, hardware, policy and architecture documentation
+config/             Runtime configuration
+checkpoint/         ONNX policy
+include/g1_23dof/   Controller interfaces and shared types
+src/g1_23dof/       Controller implementation
+tools/              Diagnostics and deployment utilities
+tests/              Offline and loopback tests
+docs/               Build, hardware, policy and architecture documentation
 ```
 
 Controller 내부 구조와 실행 workflow는 [docs/architecture.md](docs/architecture.md)를 참고합니다.

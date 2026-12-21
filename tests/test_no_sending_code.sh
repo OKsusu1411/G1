@@ -1,10 +1,12 @@
 #!/bin/bash
 # The read-only g1_diagnostics contains no code that sends a motor command (no writer for LowCmd, nothing of our
-# publisher). Release and return of the motion service are in g1_base (authority.cpp) and so in g1_diagnostics too,
-# unused, like the SDK's ReleaseMode and SelectMode that come with CheckMode. For those the source is searched for calls.
+# publisher). Neither does g1_base, which holds the receiving side of io.cpp (its sending side is only in g1_control),
+# whatever g1_diagnostics uses of it. Release and return of the motion service are in g1_base (authority.cpp) and so in
+# g1_diagnostics too, unused, like the SDK's ReleaseMode and SelectMode that come with CheckMode. For those the source
+# is searched for calls.
 build=$1
 status=0
-for program in g1_diagnostics; do
+for program in g1_diagnostics libg1_base.a; do
   symbols=$(nm -C "$build/$program") || { echo "FAIL: cannot read $program"; exit 1; }
   if grep -E 'ChannelPublisher<|DataWriter<unitree_hg::msg::dds_::LowCmd_>|g1::CommandPublisher|g1::passive_command|g1::position_command' <<<"$symbols"; then
     echo "FAIL: $program contains code that sends"
@@ -38,5 +40,5 @@ run_line=$(grep -n 'controller\.run();' "$source/src/g1_23dof/main.cpp" | cut -d
 return_line=$(grep -noE 'return_control[[:space:]]*\(' "$source/src/g1_23dof/main.cpp" | cut -d: -f1)  # one line per call
 [ -n "$run_line" ] && [ "$(wc -w <<<"$return_line")" = 1 ] && [ "$return_line" -gt "$run_line" ] || {
   echo "FAIL: main() does not call return_control() once after run()"; status=1; }
-[ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics; ReleaseMode, SelectMode, Damp once each"
+[ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics and g1_base; ReleaseMode, SelectMode, Damp once each"
 exit $status

@@ -11,7 +11,7 @@ network_interface: "eth0"         # mode hw only: interface of this computer tha
 control_frequency_hz: 100     # one policy step per control cycle
 
 # ---------------------------------------------------------------------------------------------------------- Joints
-# Order of the three arrays = kJointNames in include/types.hpp:
+# Order of the three arrays = kJointNames in include/g1_23dof/types.hpp:
 #   leg: hip pitch, hip roll, hip yaw, knee, ankle pitch, ankle roll
 #   arm: shoulder pitch, shoulder roll, shoulder yaw, elbow, wrist roll
 
