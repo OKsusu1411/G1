@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "types.hpp"
+#include "g1_23dof/types.hpp"
 
 namespace g1 {
 

@@ -3,8 +3,8 @@
 #include <cmath>
 
 #include "check.hpp"
-#include "config.hpp"
-#include "policy.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/policy.hpp"
 
 using namespace g1;
 

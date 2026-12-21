@@ -13,8 +13,8 @@
 #include <functional>
 #include <vector>
 
-#include "config.hpp"
-#include "types.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/types.hpp"
 
 namespace g1 {
 

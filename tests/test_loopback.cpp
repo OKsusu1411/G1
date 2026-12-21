@@ -14,10 +14,10 @@
 #include <vector>
 
 #include "check.hpp"
-#include "config.hpp"
-#include "controller.hpp"
-#include "io.hpp"
-#include "policy.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/controller.hpp"
+#include "g1_23dof/io.hpp"
+#include "g1_23dof/policy.hpp"
 #include "robot_message.hpp"
 
 using namespace g1;

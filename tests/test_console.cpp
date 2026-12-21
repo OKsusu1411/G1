@@ -6,7 +6,7 @@
 #include <sstream>
 
 #include "check.hpp"
-#include "controller.hpp"
+#include "g1_23dof/controller.hpp"
 
 using namespace g1;
 

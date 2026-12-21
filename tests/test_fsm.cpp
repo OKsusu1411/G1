@@ -5,8 +5,8 @@
 #include <string>
 
 #include "check.hpp"
-#include "config.hpp"
-#include "fsm.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/fsm.hpp"
 
 using namespace g1;
 

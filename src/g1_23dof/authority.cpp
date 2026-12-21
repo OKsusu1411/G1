@@ -1,4 +1,4 @@
-#include "authority.hpp"
+#include "g1_23dof/authority.hpp"
 
 #include <chrono>
 #include <stdexcept>
@@ -6,7 +6,7 @@
 #include <unitree/robot/b2/motion_switcher/motion_switcher_client.hpp>
 #include <unitree/robot/g1/loco/g1_loco_client.hpp>
 
-#include "types.hpp"
+#include "g1_23dof/types.hpp"
 
 namespace g1 {
 

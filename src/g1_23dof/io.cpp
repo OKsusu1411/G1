@@ -1,7 +1,7 @@
 // One source, two objects (CMakeLists.txt). Without G1_IO_TRANSMIT only the receiving side is compiled: that object is
 // part of g1_base, which the read-only g1_diagnostics links. With G1_IO_TRANSMIT (target g1_io_transmit, part of
 // g1_control only) only the sending side is compiled. The two sides never share an object file.
-#include "io.hpp"
+#include "g1_23dof/io.hpp"
 
 #include <unitree/dds_wrapper/common/crc.h>
 

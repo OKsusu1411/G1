@@ -18,11 +18,11 @@
 #include <string>
 #include <vector>
 
-#include "authority.hpp"
-#include "config.hpp"
-#include "gamepad.hpp"
-#include "io.hpp"
-#include "types.hpp"
+#include "g1_23dof/authority.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/gamepad.hpp"
+#include "g1_23dof/io.hpp"
+#include "g1_23dof/types.hpp"
 
 namespace g1 {
 

@@ -4,8 +4,8 @@
 #include <thread>
 
 #include "check.hpp"
-#include "gamepad.hpp"
-#include "io.hpp"
+#include "g1_23dof/gamepad.hpp"
+#include "g1_23dof/io.hpp"
 #include "robot_message.hpp"
 
 using namespace g1;

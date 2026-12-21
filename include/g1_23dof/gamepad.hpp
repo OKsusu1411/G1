@@ -9,7 +9,7 @@
 #include <array>
 #include <cstdint>
 
-#include "types.hpp"
+#include "g1_23dof/types.hpp"
 
 namespace g1 {
 

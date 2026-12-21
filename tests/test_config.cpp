@@ -6,7 +6,7 @@
 #include <string>
 
 #include "check.hpp"
-#include "config.hpp"
+#include "g1_23dof/config.hpp"
 
 namespace {
 

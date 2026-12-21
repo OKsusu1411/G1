@@ -18,10 +18,10 @@
 #include <unitree/robot/server/server.hpp>
 #include <vector>
 
-#include "authority.hpp"
+#include "g1_23dof/authority.hpp"
 #include "check.hpp"
-#include "fsm.hpp"
-#include "io.hpp"
+#include "g1_23dof/fsm.hpp"
+#include "g1_23dof/io.hpp"
 
 using namespace g1;
 namespace b2 = unitree::robot::b2;

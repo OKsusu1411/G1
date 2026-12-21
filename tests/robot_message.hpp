@@ -4,8 +4,8 @@
 
 #include <cstring>
 
-#include "gamepad.hpp"
-#include "io.hpp"
+#include "g1_23dof/gamepad.hpp"
+#include "g1_23dof/io.hpp"
 
 inline constexpr std::uint8_t kRobotModeMachine = 4;  // what the G1 23-DoF reports
 

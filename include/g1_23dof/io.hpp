@@ -25,8 +25,8 @@
 #include <unitree/robot/channel/channel_publisher.hpp>
 #include <unitree/robot/channel/channel_subscriber.hpp>
 
-#include "gamepad.hpp"
-#include "types.hpp"
+#include "g1_23dof/gamepad.hpp"
+#include "g1_23dof/types.hpp"
 
 namespace g1 {
 

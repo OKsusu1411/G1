@@ -7,12 +7,12 @@
 #include <istream>
 #include <string>
 
-#include "authority.hpp"
-#include "config.hpp"
-#include "fsm.hpp"
-#include "gamepad.hpp"
-#include "io.hpp"
-#include "policy.hpp"
+#include "g1_23dof/authority.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/fsm.hpp"
+#include "g1_23dof/gamepad.hpp"
+#include "g1_23dof/io.hpp"
+#include "g1_23dof/policy.hpp"
 
 namespace g1 {
 

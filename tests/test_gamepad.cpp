@@ -4,8 +4,8 @@
 #include <limits>
 
 #include "check.hpp"
-#include "config.hpp"
-#include "gamepad.hpp"
+#include "g1_23dof/config.hpp"
+#include "g1_23dof/gamepad.hpp"
 
 using namespace g1;
 

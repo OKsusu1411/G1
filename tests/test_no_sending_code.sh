@@ -20,7 +20,7 @@ grep -qE 'DataWriter<unitree_hg::msg::dds_::LowCmd_>' <<<"$symbols" || { echo "F
 source=$(dirname "$0")/..
 for call in ReleaseMode SelectMode Damp; do
   found=$(grep -rnoE "(\\.|->)$call[[:space:]]*\\(" "$source/src" "$source/tools" "$source/include" | cut -d: -f1)
-  [ "$found" = "$source/src/authority.cpp" ] || { echo "FAIL: $call not exactly once, in: $found"; status=1; }
+  [ "$found" = "$source/src/g1_23dof/authority.cpp" ] || { echo "FAIL: $call not exactly once, in: $found"; status=1; }
 done
 # Every command of the SDK's LocoClient except Damp and the queries (Get...), read from its header.
 loco_header=$(sed -n 's/^UNITREE_SDK2_DIR:PATH=//p' "$build/CMakeCache.txt")/include/unitree/robot/g1/loco/g1_loco_client.hpp
@@ -30,12 +30,12 @@ grep -rnE "(\\.|->)($commands)[[:space:]]*\\(" "$source/src" "$source/tools" "$s
   echo "FAIL: another locomotion command"; status=1; }
 for function in release_motion_service return_motion_service; do
   found=$(grep -rnoE "$function[[:space:]]*\\(" "$source/src" "$source/tools" | cut -d: -f1 | sort | tr '\n' ' ')
-  [ "$found" = "$source/src/authority.cpp $source/src/controller.cpp " ] || {  # the definition, the one call
+  [ "$found" = "$source/src/g1_23dof/authority.cpp $source/src/g1_23dof/controller.cpp " ] || {  # the definition, the one call
     echo "FAIL: $function not exactly defined once and called once: $found"; status=1; }
 done
 # main() gives control back after the control loop, once.
-run_line=$(grep -n 'controller\.run();' "$source/src/main.cpp" | cut -d: -f1)
-return_line=$(grep -noE 'return_control[[:space:]]*\(' "$source/src/main.cpp" | cut -d: -f1)  # one line per call
+run_line=$(grep -n 'controller\.run();' "$source/src/g1_23dof/main.cpp" | cut -d: -f1)
+return_line=$(grep -noE 'return_control[[:space:]]*\(' "$source/src/g1_23dof/main.cpp" | cut -d: -f1)  # one line per call
 [ -n "$run_line" ] && [ "$(wc -w <<<"$return_line")" = 1 ] && [ "$return_line" -gt "$run_line" ] || {
   echo "FAIL: main() does not call return_control() once after run()"; status=1; }
 [ $status = 0 ] && echo "test_no_sending_code: no sending code in g1_diagnostics; ReleaseMode, SelectMode, Damp once each"

@@ -16,9 +16,9 @@
 #include <unitree/idl/hg/IMUState_.hpp>
 #include <unitree/idl/hg/LowCmd_.hpp>
 
-#include "authority.hpp"
-#include "gamepad.hpp"
-#include "io.hpp"
+#include "g1_23dof/authority.hpp"
+#include "g1_23dof/gamepad.hpp"
+#include "g1_23dof/io.hpp"
 
 namespace {
 
