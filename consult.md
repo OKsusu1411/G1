@@ -1,101 +1,80 @@
-# G1 IO 모드 비교 정리와 관측 주석 추가
+# 게임패드 터미널 로깅
 
 ## 결론
 
-송신 시 소비한 상태와 새로 도착한 상태 사이의 `mode_machine` 및 `mode_pr` 비교만 제거합니다. `io.cpp` 안의 상수 선언에서 `constexpr`를 `const`로 바꿉니다. 정책 코드는 위상 계산을 포함한 기존 실행 로직을 유지하고 관측 항목 설명 주석을 추가합니다.
+`g1_control/src/logger.cpp`에서 새로운 LowState를 수신할 때마다 게임패드의 버튼 16개, 원본 바이트 2·3, 양쪽 조이스틱의 X·Y축 및 L2 아날로그 값을 `printf`로 출력합니다.
 
 ## 로직
 
-- 송신 패킷의 `mode_machine`은 제어에 사용한 상태에서 복사하고 `mode_pr`은 명령에서 읽습니다. 송신 직전에는 그 상태의 나이를 확인합니다. 송신 활성화, 허용 모드, 좌표 범위, 슬롯 및 값 검증은 기존대로 수행합니다.
-- `io.hpp`에서 YAML 생성자에 필요한 `YAML::Node` 전방 선언을 복구해 로거와 정책 빌드 오류를 해결합니다.
-- 관측 항목별로 출처, 단위, 프레임 내 인덱스와 이력 조립 순서를 기록합니다. `policy_phase_period_s: 1.0`과 sin/cos 계산은 기존대로 사용합니다.
+- `Io::read_gamepad()`에서 이미 각 버튼 비트를 디코딩하므로 `io.get_gamepad()`와 `button_columns`를 재사용합니다. 인덱스는 0부터 시작합니다.
+- `wireless_remote()[2]`의 bit 0~7은 `r1`, `l1`, `start`, `select`, `r2`, `l2`, `f1`, `f2`이고, `[3]`의 bit 0~7은 `a`, `b`, `x`, `y`, `up`, `right`, `down`, `left`입니다. 원본 바이트는 16진수로, 개별 버튼은 눌림 `1`, 떼어짐 `0`으로 출력합니다.
+- 왼쪽 스틱은 `lx`, `ly`, 오른쪽 스틱은 `rx`, `ry`이며 `l2` 아날로그 값까지 소수점 여섯 자리로 출력합니다.
+- 기존 100ms 샘플링 주기에 맞춰 버튼마다 한 줄씩 출력합니다. 각 줄에 바이트 인덱스, 비트 번호, 버튼 이름, 눌림 상태를 표시하고 양쪽 스틱과 L2 아날로그 값도 개별 줄로 출력합니다. 한 샘플의 출력을 마치면 즉시 `stdout`을 flush합니다. 100ms보다 짧은 버튼 입력은 샘플 사이에 발생하면 누락될 수 있습니다.
+- CSV 기록과 동일한 수신 스냅샷을 사용합니다.
 
-## 변경 코드
+## 코드
 
-### `g1_control/lib/g1_23dof/io.hpp` 16–18행
+### `g1_control/src/logger.cpp` 125행 (`write_row()` 앞)
 
-YAML 생성자에 필요한 타입을 선언합니다.
+현재 수신된 원본 버튼 바이트, 디코딩된 16개 버튼 및 아날로그 값을 출력하는 함수를 추가합니다.
 
-```diff
---- a/g1_control/lib/g1_23dof/io.hpp
-+++ b/g1_control/lib/g1_23dof/io.hpp
-@@ -16,3 +16,3 @@
--// namespace YAML {
--// class Node;
--// }
-+namespace YAML {
-+class Node;
-+}
+```cpp
+// Print the raw button bytes, decoded buttons and analog axes.
+void print_gamepad(const g1::Io& io) {
+  const auto& bytes = io.get_low_state().wireless_remote();
+  const g1::GamepadData& gamepad = io.get_gamepad();
+
+  std::printf("\n[Gamepad] byte[2]=0x%02X byte[3]=0x%02X\n",
+              static_cast<unsigned int>(bytes[2]),
+              static_cast<unsigned int>(bytes[3]));
+  for (std::size_t index = 0; index < gamepad.buttons.size(); ++index) {
+    std::printf("  byte[%zu] bit[%zu] %-6s = %d\n",
+                2 + index / 8, index % 8, button_columns[index],
+                static_cast<int>(gamepad.buttons[index]));
+  }
+  std::printf("  Left stick  lx=%+.6f ly=%+.6f\n", gamepad.lx, gamepad.ly);
+  std::printf("  Right stick rx=%+.6f ry=%+.6f\n", gamepad.rx, gamepad.ry);
+  std::printf("  l2_axis = %+.6f\n", gamepad.l2);
+  std::fflush(stdout);
+}
 ```
 
-### `g1_control/src/g1_23dof/io.cpp` 14–18행, 256–264행
+### `g1_control/src/logger.cpp` 237~239행
 
-상수와 송신 직전의 상태 검사만 수정합니다.
-
-```diff
---- a/g1_control/src/g1_23dof/io.cpp
-+++ b/g1_control/src/g1_23dof/io.cpp
-@@ -14,5 +14,5 @@
--constexpr std::uint8_t mode_machine_23dof_mode10 = 10;
--constexpr std::chrono::milliseconds max_command_state_age(100);
--
--constexpr std::uint8_t mode_machine_23dof_rev1 = 4;
--constexpr std::uint8_t pitch_roll_mode = 0;           // 0: pr mode(joint space), 1: ab mode(motor space)
-+const std::uint8_t mode_machine_23dof_mode10 = 10;
-+const std::chrono::milliseconds max_command_state_age(100);
-+
-+const std::uint8_t mode_machine_23dof_rev1 = 4;
-+const std::uint8_t pitch_roll_mode = 0;  // Pitch/roll joint coordinates.
-@@ -256,7 +256,3 @@
--  {
--    std::lock_guard<std::mutex> lock(receive_mutex_);
--    if (std::chrono::steady_clock::now() - lowstate_received_ >= max_command_state_age ||
--        latest_lowstate_.mode_machine() != mode_machine ||
--        latest_lowstate_.mode_pr() != lowstate_.mode_pr()) {
--      return false;
--    }
-+  // Check the age of the feedback used to compute this command.
-+  if (std::chrono::steady_clock::now() - lowstate_received_ >= max_command_state_age) {
-+    return false;
-```
-
-### `g1_control/src/g1_23dof/policy.cpp` 14–187행
-
-출처·단위·인덱스·처리 방식을 코드 옆에 주석으로 추가합니다.
+`io.update()`가 새 LowState를 수신했을 때 CSV 기록과 함께 터미널 출력을 실행합니다.
 
 ```diff
---- a/g1_control/src/g1_23dof/policy.cpp
-+++ b/g1_control/src/g1_23dof/policy.cpp
-@@ -13,0 +14 @@
-+// Rotate world down into the pelvis frame using the w, x, y, z IMU quaternion.
-@@ -77,0 +79 @@
-+  // ONNX packs the arm group, including the waist in the default YAML, before the leg group.
-@@ -97,0 +100 @@
-+  // Each frame starts with gyro, gravity, velocity command and two phase values.
-@@ -131,0 +135 @@
-+// Clear the phase, prior action and history before collecting a new sequence.
-@@ -139,0 +144 @@
-+// Build one input from the current LowState and the stored per-agent observation histories.
-@@ -143,0 +149 @@
-+  // Both agents receive the same sin/cos pair. The phase advances once per policy step.
-@@ -144,0 +151,4 @@
-+  // Per-frame common offsets [0, 3) are pelvis IMU angular velocity in rad/s.
-+  // [3, 6) holds unit gravity in pelvis coordinates from the same LowState.
-+  // [6, 9) holds the YAML command vx, vy in m/s and yaw rate in rad/s.
-+  // [9, 11) holds sin and cos of the phase set by policy_phase_period_s.
-@@ -148,0 +159,2 @@
-+  // Default input ranges are arm [0, 264) and leg [264, 546).
-+  // Each agent contains its current frame first, then stored frames from oldest to newest.
-@@ -153,0 +166 @@
-+    // N is the number of joints in this agent. Read q and dq in YAML policy_joint_order.
-@@ -156,0 +170 @@
-+      // [11, 11 + N) is LowState joint position relative to natural_joint_pos in rad.
-@@ -157,0 +172 @@
-+      // [11 + N, 11 + 2N) is LowState joint velocity in rad/s, in policy_joint_order.
-@@ -158,0 +174 @@
-+      // [11 + 2N, 11 + 3N) is the previous unscaled ONNX action in the same agent order.
-@@ -166,0 +183 @@
-+    // Append old frames before saving the current frame for the next inference.
-@@ -177,0 +195 @@
-+// Keep raw actions for observation history and reorder a copy for joint-space PD.
+       if (io.update()) {
+         write_row(file, io, std::chrono::steady_clock::now());
++        print_gamepad(io);
+       }
 ```
+
+## 출력 예시
+
+```text
+[Gamepad] byte[2]=0x01 byte[3]=0x02
+  byte[2] bit[0] r1     = 1
+  byte[2] bit[1] l1     = 0
+  byte[2] bit[2] start  = 0
+  byte[2] bit[3] select = 0
+  byte[2] bit[4] r2     = 0
+  byte[2] bit[5] l2     = 0
+  byte[2] bit[6] f1     = 0
+  byte[2] bit[7] f2     = 0
+  byte[3] bit[0] a      = 0
+  byte[3] bit[1] b      = 1
+  byte[3] bit[2] x      = 0
+  byte[3] bit[3] y      = 0
+  byte[3] bit[4] up     = 0
+  byte[3] bit[5] right  = 0
+  byte[3] bit[6] down   = 0
+  byte[3] bit[7] left   = 0
+  Left stick  lx=+0.250000 ly=-0.500000
+  Right stick rx=+0.000000 ry=+0.750000
+  l2_axis = +0.000000
+```
+
+## 검증
+
+승인 후 `cmake --build build --target g1_control`로 컴파일을 확인합니다. 실물 게임패드 수신 검증은 로봇 및 게임패드가 연결된 환경이 필요합니다.
